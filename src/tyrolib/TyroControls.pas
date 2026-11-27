@@ -2687,6 +2687,7 @@ end;
 procedure TTyroControl.PaintWindow(ACanvas: TTyroCanvas);
 var
   aClientRect: TRect;
+  aControl: TTyroLayout;
 begin
   if Visible then
   begin
@@ -2711,6 +2712,17 @@ begin
       //* No own texture could be created: paint directly as a fallback.
       InternalWindow(ACanvas);
     end;
+
+    //* A container paints its own children after itself, the same two-pass
+    //* order TTyroWindow.Paint uses for its root controls. Without this, only
+    //* root-level controls were visible: nested (aligned) panels were laid
+    //* out by AlignControls but never drawn.
+    for aControl in Controls do
+      if not aControl.Important then
+        aControl.PaintWindow(ACanvas);
+    for aControl in Controls do
+      if aControl.Important then
+        aControl.PaintWindow(ACanvas);
   end;
 end;
 

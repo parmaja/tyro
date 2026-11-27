@@ -69,8 +69,9 @@ as `controls.text(handle)` or `controls.additem(handle, "a")` do not exist.
 its effective `WindowRect`, so `controls.width`, `controls.height`, and
 `controls.position` keep reporting the preferred geometry. Changing a child's
 size realigns its siblings, and resizing the main window propagates through
-every container level. See `demos/controls_align.tyro` for a left-docked panel
-with top- and bottom-docked buttons.
+every container level. A container paints its aligned children after its own
+background, so nesting works to any depth. See `demos/controls_align.tyro` for a
+left-docked panel with top- and bottom-docked buttons.
 
 ## Image controls
 
