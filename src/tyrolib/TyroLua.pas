@@ -677,6 +677,7 @@ type
   private
     FItems: TList; //of TTyroControl (owned by the main window, not by us)
     function GetControl(AHandle: Integer): TTyroControl;
+    function GetLayout(AHandle: Integer): TTyroLayout;
     function FindByName(const AName: string): Integer;
   protected
     function Setter(L: PLua_State): integer; override;
@@ -699,6 +700,10 @@ type
     function Focused_func(L: Plua_State): integer; cdecl;
     function Focus_func(L: Plua_State): integer; cdecl;
     function Border_func(L: Plua_State): integer; cdecl;
+    function Margin_func(L: Plua_State): integer; cdecl;
+    function Padding_func(L: Plua_State): integer; cdecl;
+    function Bounds_func(L: Plua_State): integer; cdecl;
+    function InnerRect_func(L: Plua_State): integer; cdecl;
     function BackColor_func(L: Plua_State): integer; cdecl;
     function Name_func(L: Plua_State): integer; cdecl;
     function Align_func(L: Plua_State): integer; cdecl;
@@ -3010,6 +3015,10 @@ begin
   Lua.State.Register('controls', 'focused', Controls, Controls.Focused_func);
   Lua.State.Register('controls', 'focus', Controls, Controls.Focus_func);
   Lua.State.Register('controls', 'border', Controls, Controls.Border_func);
+  Lua.State.Register('controls', 'margin', Controls, Controls.Margin_func);
+  Lua.State.Register('controls', 'padding', Controls, Controls.Padding_func);
+  Lua.State.Register('controls', 'bounds', Controls, Controls.Bounds_func);
+  Lua.State.Register('controls', 'innerrect', Controls, Controls.InnerRect_func);
   Lua.State.Register('controls', 'backcolor', Controls, Controls.BackColor_func);
   Lua.State.Register('controls', 'name', Controls, Controls.Name_func);
   Lua.State.Register('controls', 'align', Controls, Controls.Align_func);
@@ -9497,6 +9506,17 @@ begin
     Result := TTyroControl(FItems[AHandle - 1]);
 end;
 
+//The layout behind a handle. Handle 0 is the Engine window, the same value
+//controls.parent reports for a root control, so bounds(0) can measure the
+//rectangle every root control is docked into.
+function TLuaControls.GetLayout(AHandle: Integer): TTyroLayout;
+begin
+  if AHandle = 0 then
+    Result := Engine.Window
+  else
+    Result := GetControl(AHandle);
+end;
+
 function TLuaControls.FindByName(const AName: string): Integer;
 var
   i: Integer;
@@ -9558,6 +9578,16 @@ begin
   else if field = 'border' then
   begin
     FScript.RunQueueObject(TSetControlBorderObject.Create(ctrl, BorderOfValue(round(L.ToNumber(3)))));
+    Exit;
+  end
+  else if field = 'margin' then
+  begin
+    FScript.RunQueueObject(TSetControlMarginObject.Create(ctrl, round(L.ToNumber(3))));
+    Exit;
+  end
+  else if field = 'padding' then
+  begin
+    FScript.RunQueueObject(TSetControlPaddingObject.Create(ctrl, round(L.ToNumber(3))));
     Exit;
   end
   else if field = 'backcolor' then
@@ -9752,6 +9782,18 @@ begin
   else if field = 'border' then
   begin
     L.PushInteger(BorderStyleValue(ctrl.Border));
+    Result := 1;
+    Exit;
+  end
+  else if field = 'margin' then
+  begin
+    L.PushInteger(ctrl.Margin);
+    Result := 1;
+    Exit;
+  end
+  else if field = 'padding' then
+  begin
+    L.PushInteger(ctrl.Padding);
     Result := 1;
     Exit;
   end
@@ -10390,6 +10432,114 @@ begin
     L.PushInteger(BorderStyleValue(ctrl.Border));
     Result := 1;
   end;
+end;
+
+//controls.margin(handle [, value]) -> get/set the transparent inset between
+//the control's allocated rectangle and its border/content.
+function TLuaControls.Margin_func(L: Plua_State): integer; cdecl;
+var
+  ctrl: TTyroControl;
+begin
+  if L.IsTable(1) then
+    ctrl := GetControl(GetControlTableHandle(L, 1))
+  else
+    ctrl := GetControl(round(L.ToNumber(1)));
+  if ctrl = nil then
+  begin
+    L.PushNil;
+    Result := 1;
+    Exit;
+  end;
+  if L.ArgsCount >= 2 then
+  begin
+    FScript.RunQueueObject(TSetControlMarginObject.Create(ctrl, round(L.ToNumber(2))));
+    Result := 0;
+  end
+  else
+  begin
+    L.PushInteger(ctrl.Margin);
+    Result := 1;
+  end;
+end;
+
+//controls.padding(handle [, value]) -> get/set the inset between the border
+//and the content; aligned children start at the inner rectangle.
+function TLuaControls.Padding_func(L: Plua_State): integer; cdecl;
+var
+  ctrl: TTyroControl;
+begin
+  if L.IsTable(1) then
+    ctrl := GetControl(GetControlTableHandle(L, 1))
+  else
+    ctrl := GetControl(round(L.ToNumber(1)));
+  if ctrl = nil then
+  begin
+    L.PushNil;
+    Result := 1;
+    Exit;
+  end;
+  if L.ArgsCount >= 2 then
+  begin
+    FScript.RunQueueObject(TSetControlPaddingObject.Create(ctrl, round(L.ToNumber(2))));
+    Result := 0;
+  end
+  else
+  begin
+    L.PushInteger(ctrl.Padding);
+    Result := 1;
+  end;
+end;
+
+//controls.bounds(handle) -> x, y, w, h of the effective (docked) WindowRect.
+//Handle 0 is the Engine window. Unlike controls.position (preferred BoundsRect),
+//this follows Align, so it is what the user actually sees.
+function TLuaControls.Bounds_func(L: Plua_State): integer; cdecl;
+var
+  layout: TTyroLayout;
+  r: TRect;
+begin
+  if L.IsTable(1) then
+    layout := GetLayout(GetControlTableHandle(L, 1))
+  else
+    layout := GetLayout(round(L.ToNumber(1)));
+  if layout = nil then
+  begin
+    L.PushNil;
+    Result := 1;
+    Exit;
+  end;
+  r := layout.WindowRect;
+  L.PushInteger(r.Left);
+  L.PushInteger(r.Top);
+  L.PushInteger(r.Width);
+  L.PushInteger(r.Height);
+  Result := 4;
+end;
+
+//controls.innerrect(handle) -> x, y, w, h of InnerRect in screen coordinates:
+//the rectangle aligned children are docked into, after Margin, Border and
+//Padding. Handle 0 is the Engine window.
+function TLuaControls.InnerRect_func(L: Plua_State): integer; cdecl;
+var
+  layout: TTyroLayout;
+  r: TRect;
+begin
+  if L.IsTable(1) then
+    layout := GetLayout(GetControlTableHandle(L, 1))
+  else
+    layout := GetLayout(round(L.ToNumber(1)));
+  if layout = nil then
+  begin
+    L.PushNil;
+    Result := 1;
+    Exit;
+  end;
+  r := layout.InnerRect;
+  L.PushInteger(r.Left);
+  L.PushInteger(r.Top);
+  L.PushInteger(r.Width);
+  L.PushInteger(r.Height);
+  Result := 4;
 end;
 
 //controls.backcolor(handle [, color]) -> get/set the back color as an int

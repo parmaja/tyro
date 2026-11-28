@@ -218,6 +218,24 @@ type
     procedure DoExecute; override;
   end;
 
+  TSetControlMarginObject = class(TQueueObject)
+  private
+    FControl: TTyroControl;
+    FMargin: Integer;
+  public
+    constructor Create(AControl: TTyroControl; AMargin: Integer);
+    procedure DoExecute; override;
+  end;
+
+  TSetControlPaddingObject = class(TQueueObject)
+  private
+    FControl: TTyroControl;
+    FPadding: Integer;
+  public
+    constructor Create(AControl: TTyroControl; APadding: Integer);
+    procedure DoExecute; override;
+  end;
+
   TSetControlBackColorObject = class(TQueueObject)
   private
     FControl: TTyroControl;
@@ -1644,6 +1662,36 @@ end;
 procedure TSetControlBorderObject.DoExecute;
 begin
   FControl.Border := FBorder;
+end;
+
+{ TSetControlMarginObject }
+
+constructor TSetControlMarginObject.Create(AControl: TTyroControl;
+  AMargin: Integer);
+begin
+  inherited Create;
+  FControl := AControl;
+  FMargin := AMargin;
+end;
+
+procedure TSetControlMarginObject.DoExecute;
+begin
+  FControl.Margin := FMargin;
+end;
+
+{ TSetControlPaddingObject }
+
+constructor TSetControlPaddingObject.Create(AControl: TTyroControl;
+  APadding: Integer);
+begin
+  inherited Create;
+  FControl := AControl;
+  FPadding := APadding;
+end;
+
+procedure TSetControlPaddingObject.DoExecute;
+begin
+  FControl.Padding := FPadding;
 end;
 
 { TSetControlBackColorObject }

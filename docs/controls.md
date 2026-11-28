@@ -39,6 +39,7 @@ local w, h = b.width, b.height
 |-------|------|-------|
 | `x` / `left`, `y` / `top`, `width`, `height` | integer | Preferred geometry; writing one of them keeps the others |
 | `visible`, `name`, `border`, `backcolor`, `align`, `parent` | | Same values as the functions above |
+| `margin`, `padding` | integer | Transparent inset around the border, and inset between border and content |
 | `text` / `caption` | string | The caption of a button, label, or checkbox; the edited text of an edit |
 | `hover`, `down`, `clicked`, `focused` | boolean | Read-only mouse and keyboard state |
 | `checked` | boolean | A checkbox only, `false` on anything else |
@@ -63,15 +64,24 @@ as `controls.text(handle)` or `controls.additem(handle, "a")` do not exist.
 | `controls.visible/show/hide(handle)` | Show or hide a control; hidden aligned controls release their space |
 | `controls.hover/down/clicked(handle)` | Read mouse state |
 | `controls.border(handle [, style])` | `0` none, `1` thin, `2` thick, `3` sizable |
+| `controls.margin(handle [, value])` | Get/set the transparent inset between the allocated rectangle and the border |
+| `controls.padding(handle [, value])` | Get/set the inset between the border and the content; aligned children start inside it |
+| `controls.bounds(handle)` | `x, y, w, h` of the effective (docked) rectangle; handle `0` is the main window |
+| `controls.innerrect(handle)` | `x, y, w, h` of the content rectangle after margin, border and padding; handle `0` is the main window |
 | `controls.backcolor(handle [, color])` | Set a color from the `colors` table |
 
 `BoundsRect` stores a control's preferred position and size. Docking changes only
 its effective `WindowRect`, so `controls.width`, `controls.height`, and
-`controls.position` keep reporting the preferred geometry. Changing a child's
-size realigns its siblings, and resizing the main window propagates through
-every container level. A container paints its aligned children after its own
+`controls.position` keep reporting the preferred geometry. Use
+`controls.bounds(handle)` when you want the rectangle the control actually
+occupies, and `controls.innerrect(handle)` when you want the rectangle its
+aligned children are docked into. Changing a child's size, margin or padding
+realigns its siblings, and resizing the main window propagates through every
+container level. A container paints its aligned children after its own
 background, so nesting works to any depth. See `demos/controls_align.tyro` for a
-left-docked panel with top- and bottom-docked buttons.
+left-docked panel with top- and bottom-docked buttons, and
+`temp/controls_align_3level.tyro` for a three-level top/bottom nesting example
+with margins and padding that checks its own bounds.
 
 ## Image controls
 

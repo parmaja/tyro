@@ -2385,7 +2385,10 @@ procedure TTyroLayout.SetMargin(AValue: Integer);
 begin
   if FMargin = AValue then
     Exit;
-  FMargin := AValue;  
+  FMargin := AValue;
+  //Margin and Padding both move the inner/client rect, so the children aligned
+  //inside this control have to be reflowed when either one changes.
+  Resize;
 end;
 
 procedure TTyroLayout.SetPadding(AValue: Integer);
@@ -2393,6 +2396,7 @@ begin
   if FPadding=AValue then
     Exit;
   FPadding:=AValue;
+  Resize;
 end;
 
 procedure TTyroLayout.SetVisible(AValue: Boolean);

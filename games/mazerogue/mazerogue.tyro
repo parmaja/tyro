@@ -215,7 +215,7 @@ end
 -- a quiet HiHat tick. music.volume is melody-only, so the waveform SFX above
 -- keep their punch. The engine keeps an MML loop running across floors; M
 -- just stops/restarts it.
-local music_on = true
+local music_on = false
 
 local function play_theme()
   if not music_on then return end
