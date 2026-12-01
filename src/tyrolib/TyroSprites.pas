@@ -2611,34 +2611,39 @@ type
   PPixBytes = ^TPixBytes;
   TPixBytes = array[0..MaxInt - 1] of Byte;
 
-procedure UnsquareAlpha(Data: PPixBytes; Count: Integer);
+//Converts the render texture's premultiplied pixels back to straight alpha.
+//
+//A render texture starts fully transparent, so the RGB that lands in it is
+//already multiplied by the shape's coverage (raylib's RGB blend is
+//SRC_ALPHA, ONE_MINUS_SRC_ALPHA). Dividing by the stored alpha undoes that,
+//which is what a texture handed to LoadTextureFromImage expects.
+//
+//Note there is no square root here: the coverage used to decay as
+//a*a + A*(1-a) because the blend applied SRC_ALPHA to the alpha channel too,
+//and this function used to undo that with sqrt(A*255). TTyroTextureCanvas.
+//BeginDraw now asks for a separate alpha blend, so the stored alpha is the real
+//coverage and only the RGB needs un-premultiplying.
+procedure UnpremultiplyAlpha(Data: PPixBytes; Count: Integer);
 var
-  i, A, ATrue, R: Integer;
+  i, A, R: Integer;
 begin
   for i := 0 to Count - 1 do
   begin
     A := Data^[i*4 + 3];
     if (A = 0) or (A = 255) then
       Continue;
-    ATrue := Round(Sqrt(A * 255));
-    if ATrue <= 0 then
-    begin
-      Data^[i*4 + 3] := 0;
-      Continue;
-    end;
-    R := Round(Data^[i*4] * 255 / ATrue);
+    R := Round(Data^[i*4] * 255 / A);
     if R > 255 then
       R := 255;
     Data^[i*4] := R;
-    R := Round(Data^[i*4 + 1] * 255 / ATrue);
+    R := Round(Data^[i*4 + 1] * 255 / A);
     if R > 255 then
       R := 255;
     Data^[i*4 + 1] := R;
-    R := Round(Data^[i*4 + 2] * 255 / ATrue);
+    R := Round(Data^[i*4 + 2] * 255 / A);
     if R > 255 then
       R := 255;
     Data^[i*4 + 2] := R;
-    Data^[i*4 + 3] := ATrue;
   end;
 end;
 
@@ -2669,7 +2674,7 @@ begin
       RayLib.ImageFlipVertical(Result);
       if Result.Format <> Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) then
         RayLib.ImageFormat(Result, Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
-      UnsquareAlpha(PPixBytes(Result.Data), Result.Width * Result.Height);
+      UnpremultiplyAlpha(PPixBytes(Result.Data), Result.Width * Result.Height);
     end;
   finally
     //rebind: ProcessQueue still counts this sheet as the bound target
@@ -2785,8 +2790,13 @@ begin
       Writer[I].DurationMs := FFrames[I].DurationMs;
       Writer[I].Image := RayLib.ImageFromImage(Img, Rec);
     end;
-    if IsConsole and not SaveSpriteAtlas(FFileName, Writer, FImageName) then
-      WriteLn('images.savesprite: cannot write ' + FFileName);
+    //The write is unconditional - IsConsole only decides whether a failure is
+    //reported. Gating the call itself (as this did) meant images.savesprite
+    //silently wrote nothing at all when the engine ran with a window, which is
+    //exactly when a script bakes assets.
+    if not SaveSpriteAtlas(FFileName, Writer, FImageName) then
+      if IsConsole then
+        WriteLn('images.savesprite: cannot write ' + FFileName);
     for I := 0 to High(Writer) do
       RayLib.UnloadImage(Writer[I].Image);
   finally

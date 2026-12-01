@@ -185,8 +185,8 @@ music.mml("t150 l8 c e g c5", "t150 l8 c3 e3 g3 c4", true)
 ```
 
 A looping song never ends on its own, so `music.stop()` is its partner: it
-silences every melody that is playing - loops included. Perfect for a game
-over screen or a mute button:
+silences every melody that is playing - loops included - and any file music
+started with `music.play()`. Perfect for a game over screen or a mute button:
 
 ```tyro
 if keyboard.pressed('m') then music.stop() end
@@ -195,6 +195,24 @@ if keyboard.pressed('m') then music.stop() end
 > Note: `music.mml()` *without* `true` plays the song once and stops - and it
 > does not stop what is already playing, it joins in. So call a jingle with a
 > plain `music.mml(...)`, and `music.stop()` first if you want it alone.
+
+---
+
+## Playing a Music File (`.ogg`, `.wav`, `.mp3`)
+
+`music.mml()` makes music out of notes; `music.play()` plays a real audio file
+you already have. Like MML, it takes an optional `true` to loop:
+
+```tyro
+music.play("theme.ogg")          -- play once
+music.play("theme.ogg", true)    -- loop forever
+music.stop()                     -- silence it (and any MML too)
+```
+
+A looping file music keeps playing until `music.stop()` is called, so it is the
+right choice for a level theme. A one-shot `music.play()` frees itself when the
+track ends. Both forms are queued on the engine thread like every other audio
+command, so the file must exist on disk when the call runs.
 
 ---
 

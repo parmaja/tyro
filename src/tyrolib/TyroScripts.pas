@@ -66,6 +66,18 @@ type
     procedure DoExecute; override;
   end;
 
+  { TSetFPSObject }
+
+  //window.fps = n: change the engine's target frame rate at runtime. SetFPS
+  //calls raylib's SetTargetFPS, which must happen on the engine thread, so a
+  //script can only ask for it through the queue.
+  TSetFPSObject = class(TQueueObject)
+  public
+    fFPS: Integer;
+    constructor Create(AFPS: Integer);
+    procedure DoExecute; override;
+  end;
+
   { TShowConsoleObject }
 
   TShowConsoleObject = class(TQueueObject)
@@ -432,6 +444,30 @@ type
     procedure DoExecute; override;
   end;
 
+  { TClipBeginObject }
+
+  //canvas.clip(x, y, w, h): start clipping this canvas to a rectangle. The
+  //rect is offset by the canvas origin here, because TTyroCanvas.BeginClip
+  //hands it straight to raylib's BeginScissorMode and does not add the origin
+  //itself (every other draw call does). Nested clips do not compose - the
+  //scissor mode is a single raylib state, not a stack - so pair every call
+  //with canvas.clip() to restore the whole canvas.
+  TClipBeginObject = class(TDrawObject)
+  public
+    fX, fY, fW, fH: Integer;
+    constructor Create(ACanvas: TTyroCanvas; X, Y, W, H: Integer);
+    procedure DoExecute; override;
+  end;
+
+  { TClipEndObject }
+
+  //canvas.clip(): stop clipping and restore the whole canvas.
+  TClipEndObject = class(TDrawObject)
+  public
+    constructor Create(ACanvas: TTyroCanvas);
+    procedure DoExecute; override;
+  end;
+
   { TDrawImageObject }
 
   //x.image(x, y, file [, scale]) paints a picture from the engine's texture
@@ -443,6 +479,39 @@ type
     fFileName: string;
     fScale: Single;
     constructor Create(ACanvas: TTyroCanvas; X, Y: Integer; const AFileName: string; AScale: Single);
+    procedure DoExecute; override;
+  end;
+
+  { TDrawImageRegionObject }
+
+  //x.image(x, y, file, sx, sy, sw, sh [, scale]): the same as TDrawImageObject
+  //but only the (sx, sy, sw, sh) part of the picture. Kept a separate class so
+  //the common whole-image call carries no rect and no extra branch.
+  TDrawImageRegionObject = class(TDrawObject)
+  public
+    fX, fY: Integer;
+    fFileName: string;
+    fSrc: TRect;
+    fScale: Single;
+    constructor Create(ACanvas: TTyroCanvas; X, Y: Integer; const AFileName: string;
+      const ASrc: TRect; AScale: Single);
+    procedure DoExecute; override;
+  end;
+
+  { TDrawImageMaskedObject }
+
+  //x.image(x, y, file, sx, sy, sw, sh, mx, my [, scale]): the source rect as
+  //above, with its alpha taken from the mask rect at (mx, my) - see
+  //TTyroCanvas.DrawImageMasked.
+  TDrawImageMaskedObject = class(TDrawObject)
+  public
+    fX, fY: Integer;
+    fFileName: string;
+    fSrc: TRect;
+    fMask: TRect;
+    fScale: Single;
+    constructor Create(ACanvas: TTyroCanvas; X, Y: Integer; const AFileName: string;
+      const ASrc, AMask: TRect; AScale: Single);
     procedure DoExecute; override;
   end;
 
@@ -570,10 +639,14 @@ type
 
   { TPlayMusicFileObject }
 
+  //music.play(file [, loop]) - play an audio file as music. loop keeps the
+  //stream repeating until music.stop(); without it the stream plays once and
+  //is reclaimed when it ends.
   TPlayMusicFileObject = class(TQueueObject)
   public
     FileName: string;
-    constructor Create(AFileName: string);
+    Looping: Boolean;
+    constructor Create(AFileName: string; ALooping: Boolean = False);
     procedure DoExecute; override;
   end;
 
@@ -1124,6 +1197,10 @@ end;
 procedure TStopMMLObject.DoExecute;
 begin
   StopMML;
+  //music.stop() silences file music too: a looping stream (music.play(f, true))
+  //has no other way to be stopped from a script.
+  if RayLibSound <> nil then
+    RayLibSound.StopMusicFiles;
 end;
 
 { TLoadFontObject }
@@ -1270,17 +1347,18 @@ end;
 
 { TPlayMusicFileObject }
 
-constructor TPlayMusicFileObject.Create(AFileName: string);
+constructor TPlayMusicFileObject.Create(AFileName: string; ALooping: Boolean = False);
 begin
   inherited Create;
   FileName := AFileName;
+  Looping := ALooping;
 end;
 
 procedure TPlayMusicFileObject.DoExecute;
 begin
   if SoundMuted then
     Exit; //sound.muted silences music files too
-  RayLibSound.PlayMusicFile(FileName);
+  RayLibSound.PlayMusicFile(FileName, Looping);
 end;
 
 { TPlaySoundFileObject }
@@ -1485,6 +1563,19 @@ end;
 procedure TWindowObject.DoExecute;
 begin
   Engine.ShowWindow(FW, FH);
+end;
+
+{ TSetFPSObject }
+
+constructor TSetFPSObject.Create(AFPS: Integer);
+begin
+  inherited Create;
+  fFPS := AFPS;
+end;
+
+procedure TSetFPSObject.DoExecute;
+begin
+  Engine.SetFPS(fFPS);
 end;
 
 { TCreateControlObject }
@@ -2105,6 +2196,45 @@ begin
     Canvas.DrawRectangle(fX, fY, fW, fH, Canvas.Color);
 end;
 
+{ TClipBeginObject }
+
+constructor TClipBeginObject.Create(ACanvas: TTyroCanvas; X, Y, W, H: Integer);
+begin
+  inherited Create(ACanvas);
+  fX := X;
+  fY := Y;
+  fW := W;
+  fH := H;
+end;
+
+procedure TClipBeginObject.DoExecute;
+var
+  X, Y: Integer;
+begin
+  //Offset by the canvas origin: BeginClip does not do it, unlike the draw
+  //calls that go through OffsetRectangle. On 'screen' the origin is (0,0) so
+  //this is a no-op, but a paint sheet or an offset canvas would clip the wrong
+  //region without it.
+  X := fX + Canvas.Origin.X;
+  Y := fY + Canvas.Origin.Y;
+  //Rect(), not RectOf(): RectOf forwards its 3rd/4th arguments into TRect's
+  //Right/Bottom fields, so RectOf(x, y, w, h) would clip to a w-x wide box.
+  //BeginClip reads ARect.Width/Height, which TRect derives as Right-Left.
+  Canvas.BeginClip(Rect(X, Y, X + fW, Y + fH));
+end;
+
+{ TClipEndObject }
+
+constructor TClipEndObject.Create(ACanvas: TTyroCanvas);
+begin
+  inherited Create(ACanvas);
+end;
+
+procedure TClipEndObject.DoExecute;
+begin
+  Canvas.EndClip;
+end;
+
 { TDrawImageObject }
 
 constructor TDrawImageObject.Create(ACanvas: TTyroCanvas; X, Y: Integer; const AFileName: string; AScale: Single);
@@ -2119,6 +2249,43 @@ end;
 procedure TDrawImageObject.DoExecute;
 begin
   Canvas.DrawImage(fX, fY, fFileName, fScale, Canvas.Color);
+end;
+
+{ TDrawImageRegionObject }
+
+constructor TDrawImageRegionObject.Create(ACanvas: TTyroCanvas; X, Y: Integer;
+  const AFileName: string; const ASrc: TRect; AScale: Single);
+begin
+  inherited Create(ACanvas);
+  fX := X;
+  fY := Y;
+  fFileName := AFileName;
+  fSrc := ASrc;
+  fScale := AScale;
+end;
+
+procedure TDrawImageRegionObject.DoExecute;
+begin
+  Canvas.DrawImageRegion(fX, fY, fFileName, fSrc, fScale, Canvas.Color);
+end;
+
+{ TDrawImageMaskedObject }
+
+constructor TDrawImageMaskedObject.Create(ACanvas: TTyroCanvas; X, Y: Integer;
+  const AFileName: string; const ASrc, AMask: TRect; AScale: Single);
+begin
+  inherited Create(ACanvas);
+  fX := X;
+  fY := Y;
+  fFileName := AFileName;
+  fSrc := ASrc;
+  fMask := AMask;
+  fScale := AScale;
+end;
+
+procedure TDrawImageMaskedObject.DoExecute;
+begin
+  Canvas.DrawImageMasked(fX, fY, fFileName, fSrc, fMask, fScale, Canvas.Color);
 end;
 
 { TDrawGradientObject }

@@ -70,6 +70,7 @@ Without a script argument Tyro starts an interactive console session.
 | `--exit[:N]` | Exit after *N* seconds, or — with a bare `--exit` (no `:N`) — as soon as the script finishes |
 | `--screenshot:N` | Save `screenshot.png` *N* seconds into the run; opens a window so the screen can be captured |
 | `--workpath=<path>` | Workspace directory (defaults to the executable location) |
+| `--modulepath=<dir>` | One extra folder `require()` may load modules from (see [Files](files.md#modules-require)) |
 | `--export=<dir\|game.zip>` | Pack the script named on the command line into a shareable folder or zip (runtime included) |
 | `--set-title=<name>` | Window title stored in the exported game's `fuse.conf` |
 
@@ -125,6 +126,59 @@ the current color when omitted. Set the color with `canvas.color = colors.red`
 thickness of lines and of rectangle/triangle outlines; `canvas.line` also takes
 a per-call thickness. `textwidth(s)` and `textheight()` measure the built-in
 font, and `canvas.width` / `canvas.height` report the canvas size.
+
+### Drawing part of an image, and masking it
+
+`canvas.image()` has three forms. The one-argument form above blits a whole
+file; the other two cut a rectangle out of it, which is how a tile sheet or a
+sprite atlas is drawn without building a `.sprite` first:
+
+| Call | Meaning |
+|------|---------|
+| `canvas.image(x, y, file)` | whole file |
+| `canvas.image(x, y, file, sx, sy, sw, sh)` | the `sw`×`sh` rectangle at `(sx, sy)` in `file` |
+| `canvas.image(x, y, file, sx, sy, sw, sh, mx, my)` | the same rectangle, with its **alpha taken from a mask** |
+| `canvas.image(x, y, file, sx, sy, sw, sh, mx, my, scale)` | either of the above, scaled |
+
+`mx`, `my` are a pixel in the *same* file that gives the opacity: its greyscale
+value becomes the alpha of the whole rectangle (white opaque, black
+transparent). The classic use is a tile set whose tiles are stored with a solid
+background: the mask corner is a single pixel that encodes that tile's
+transparency, so one file carries both the art and the cut-out.
+
+```lua
+-- a 32x64 tile at (64, 0), masked by the pixel at (96, 0)
+canvas.image(10, 20, "tiles.png", 64, 0, 32, 64, 96, 0)
+```
+
+The rectangle and mask are part of the texture cache key, so repeated calls with
+the same arguments reuse one texture. All forms are tinted by `canvas.color` —
+set it to `colors.white` to draw the picture untouched.
+
+### Clipping
+
+`canvas.clip(x, y, w, h)` confines everything drawn on that canvas afterwards
+to the given rectangle; `canvas.clip()` with no arguments restores the whole
+canvas. It works on `screen`, on `canvas` and on paint sheets.
+
+```lua
+canvas.clip(0, 0, 160, 240)   -- left viewport
+draw_half(0)
+canvas.clip()                 -- restore before drawing the right half
+canvas.clip(160, 0, 160, 240)
+draw_half(1)
+canvas.clip()
+```
+
+Two things to know:
+
+* **Clips do not nest.** The scissor is a single raylib state, not a stack, so a
+  second `clip()` replaces the first rather than intersecting with it. Pair each
+  clip with a plain `clip()` instead of relying on nesting.
+* A clip also hides `canvas.image()`/`sheet.image()` output and `clear()`, so a
+  clipped `clear()` only wipes the clip rectangle — handy for a scrolling
+  viewport that must not spill over the HUD.
+
 Grouping commands with `enter()` / `leave()` is covered in
 [the engine loop](engine-loop.md).
 

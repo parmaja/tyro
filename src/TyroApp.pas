@@ -198,7 +198,7 @@ end;
 procedure PrintHelp;
 begin
   WriteLn('Tyro to run script in graphical mode with media function, using RayLib library, for learning proramming languages students and kids.');
-  WriteLn('usage: tyro [<script>|<sprite>] [--workpath=<workpath>] [<options>]');
+  WriteLn('usage: tyro [<script>|<sprite>] [--workpath=<workpath>] [--modulepath=<dir>] [<options>]');
   WriteLn('       tyro --fuse <path> <zip>');
   WriteLn('');
   WriteLn('<script>               Run a script file or a folder of scripts');
@@ -209,6 +209,7 @@ begin
   WriteLn('--debug -d             Run in debug mode');
   WriteLn('--exit[:N]             Exit after N seconds, or when the script ends');
   WriteLn('--screenshot:N         Save a screenshot after N seconds');
+  WriteLn('--modulepath=<dir>     Extra folder require() may load modules from');
   WriteLn('--fuse <path> <zip>    Pack <path> with engine files into a fuse zip package');
   WriteLn('--export=<dir|game.zip>  Pack the script on the command line for sharing');
   WriteLn('--set-title=<name>     Window title stored inside the exported game');

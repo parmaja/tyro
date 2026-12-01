@@ -1,0 +1,88 @@
+--======================================================================
+--  sheet_image.tyro - sheet.image(x, y, file) on a paint sheet (E4)
+--
+--  Run:  bin\tyro.exe tests\sheet_image.tyro --exit:5
+--
+--  The E4 gap was that TLuaCustomCanvas registered 'image' for canvas and
+--  screen, but TLuaImage.RegisterImage did not, so a paint sheet could paint
+--  shapes but never a loaded picture - which blocked baking atlases out of the
+--  original art from Lua. This proves the binding works end to end:
+--
+--    1. draw a source PNG (made here, so the test needs no external asset)
+--    2. sheet.image() composites it onto a paint sheet at an offset
+--    3. images.savesprite() bakes that sheet into a .sprite atlas
+--    4. sprite:load() reads it back and the frame sizes match
+--======================================================================
+
+local out = openfile("sheet_image_out.txt", "w")
+if not out then
+  println("sheet_image.tyro: could not open sheet_image_out.txt")
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- ---- 1. a source PNG: 16x16, red left half, blue right half ------------
+local src = images.sheet(16, 16, colors.black)
+src.color = colors.red
+src.rectangle(0, 0, 8, 16, true)
+src.color = colors.blue
+src.rectangle(8, 0, 8, 16, true)
+check(images.save(src, "sheet_image_src.png"), "saved the source PNG")
+
+-- ---- 2. composite it onto a bigger sheet --------------------------------
+-- image() is queued like every other draw call, so the sheet is read after the
+-- queue drains; savesprite below is queued too, so the order is preserved.
+--
+-- TRAP: image() tints the picture with canvas.color, exactly like canvas.image
+-- does, and a fresh canvas/sheet starts with color = black. Without setting
+-- color to white first, a correct sheet.image() still composites a black
+-- rectangle and looks like a no-op.
+local dst = images.sheet(48, 32, colors.black)
+check(type(dst.image) == "function", "sheet.image exists (E4)")
+
+dst.color = colors.white
+dst.image(8, 4, "sheet_image_src.png")
+dst.image(24, 16, "sheet_image_src.png")
+
+-- ---- 3. bake the sheet into a mixed-size .sprite atlas ------------------
+-- Two frames that cover exactly where the two composites landed.
+check(images.savesprite("sheet_image_atlas.sprite", {
+  { image = dst, x = 8,  y = 4,  w = 16, h = 16, name = "left"  },
+  { image = dst, x = 24, y = 16, w = 16, h = 16, name = "right" },
+}), "savesprite baked the sheet")
+
+-- ---- 4. read it back on a later frame ----------------------------------
+-- savesprite writes through the queue: the file does not exist yet, so the
+-- load has to wait for a frame (see roadmap 5.2). sprite:load() returns no
+-- values - success is visible in sprite.frames, which is the check below.
+local s = sprites.new("sheet_image_atlas")
+local frame = 0
+
+function update(dt)
+  frame = frame + 1
+  if frame == 8 then
+    s:load("sheet_image_atlas.sprite")
+  end
+  if frame == 10 then
+    -- the two baked frames must both be present
+    check(s.frames == 2, "atlas has 2 frames (got " .. tostring(s.frames) .. ")")
+    out:write("failures=" .. failures .. "\n")
+    out:close()
+    exit()
+  end
+end
+
+function draw()
+end

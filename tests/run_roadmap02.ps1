@@ -25,7 +25,19 @@ $cases = @(
     @{ Script='tests\roadmap02_p3_pixelart_test.tyro'; Flag='--exit:2'; Code=0; Stdout='pixelart engine checks passed' },
     @{ Script='tests\roadmap02_p3_scores_test.tyro'; Flag='--exit'; Code=0; Stdout='score engine checks passed' },
     @{ Script='tests\score_table_test.tyro'; Flag='--exit'; Code=0; Stdout='ALL SCORE TABLE CHECKS PASSED' },
-    @{ Script='tests\roadmap02_p3_state_test.tyro'; Flag='--exit'; Code=0; Stdout='state engine checks passed' }
+    @{ Script='tests\roadmap02_p3_state_test.tyro'; Flag='--exit'; Code=0; Stdout='state engine checks passed' },
+    # Phase 0 engine features for the Road Fighter port: canvas.clip (E1),
+    # sheet.image (E4) and music.play(file, loop) (E8).
+    @{ Script='tests\clip.tyro'; Flag='--exit:5'; Code=0; Golden='clip_out.txt'; Pattern='failures=0' },
+    @{ Script='tests\sheet_image.tyro'; Flag='--exit:5'; Code=0; Golden='sheet_image_out.txt'; Pattern='failures=0' },
+    @{ Script='tests\music_loop.tyro'; Flag='--exit:5'; Code=0; Golden='music_loop_out.txt'; Pattern='failures=0' },
+    # Translucent canvas drawing composites correctly (the blend-mode fix).
+    # The Lua half saves the PNG; temp\verify_canvas_alpha.py reads it back.
+    @{ Script='tests\canvas_alpha.tyro'; Flag='--exit:5'; Code=0; Golden='canvas_alpha_out.txt'; Pattern='failures=0' },
+    # --modulepath=<dir>: the extra require() root, and the proof that the
+    # sandbox still holds without it (same script, run twice).
+    @{ Script='tests\modulepath.tyro'; Flag='--exit'; Code=0; Extra='--modulepath=tests\modulepath_lib'; Golden='modulepath_out.txt'; Pattern='failures=0' },
+    @{ Script='tests\modulepath.tyro'; Flag='--exit'; Code=0; Extra='absent'; Golden='modulepath_absent_out.txt'; Pattern='failures=0' }
 )
 $failed = 0
 Remove-Item 'tests\roadmap02_p1_restart_count.txt',
@@ -33,8 +45,21 @@ Remove-Item 'tests\roadmap02_p1_restart_count.txt',
   'tests\score_table_board.txt', 'tests\score_table_best.hi' -ErrorAction SilentlyContinue
 Remove-Item 'tests\roadmap02_p3_pixelart_probe.png',
   'tests\roadmap02_p3_atlas_probe.sprite' -ErrorAction SilentlyContinue
+# Phase 0 goldens: remove first so a script that stops early cannot pass on a
+# stale file left by a previous run.
+Remove-Item 'tests\clip_out.txt', 'tests\clip_sheet.png',
+  'tests\sheet_image_out.txt', 'tests\sheet_image_src.png',
+  'tests\sheet_image_atlas.sprite', 'tests\music_loop_out.txt',
+  'tests\music_loop_probe.wav', 'tests\canvas_alpha_out.txt',
+  'tests\canvas_alpha.png',
+  'tests\modulepath_out.txt', 'tests\modulepath_absent_out.txt' -ErrorAction SilentlyContinue
 foreach ($c in $cases) {
-    $text = (& $exe $c.Script $c.Flag 2>&1 | Out-String)
+    $extra = $c.Extra
+    if ($extra) {
+        $text = (& $exe $c.Script $c.Flag $extra 2>&1 | Out-String)
+    } else {
+        $text = (& $exe $c.Script $c.Flag 2>&1 | Out-String)
+    }
     $code = $LASTEXITCODE
     $ok = ($code -eq $c.Code)
     if ($ok -and $c.Golden) {

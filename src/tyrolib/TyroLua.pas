@@ -149,7 +149,10 @@ type
     function Circle_func(L: Plua_State): integer; cdecl;
     function Triangle_func(L: Plua_State): integer; cdecl;
     function Rectangle_func(L: Plua_State): integer; cdecl;
-    function Image_func(L: Plua_State): integer; cdecl;
+    //canvas.clip(x, y, w, h) clips this canvas to a rectangle until
+    //canvas.clip() with no arguments restores the whole canvas.
+    function Clip_func(L: PLua_State): integer; cdecl;
+    function Image_func(L: PLua_State): integer; cdecl;
     function GradientH_func(L: Plua_State): integer; cdecl;
     function GradientV_func(L: Plua_State): integer; cdecl;
     function GradientCircle_func(L: Plua_State): integer; cdecl;
@@ -1581,7 +1584,16 @@ begin
   if lua_isinteger(L, -1) then
   begin
     if field = 'margin' then
-      Engine.Window.Margin := L.ToInteger(-1);
+      Engine.Window.Margin := L.ToInteger(-1)
+    else if field = 'fps' then
+    begin
+      //window.fps = n asks the engine thread for a new target frame rate.
+      //SetFPS reaches raylib's SetTargetFPS, which is main-thread only, so it
+      //is queued like every other engine-side change.
+      i := L.ToInteger(-1);
+      if (i >= 10) and (i <= 1000) then
+        FScript.AddQueueObject(TSetFPSObject.Create(i));
+    end;
   end
   else if lua_isboolean(L, -1) then
   begin
@@ -1604,6 +1616,11 @@ begin
   else if field = 'margin' then
   begin
     L.PushInteger(Engine.Window.Margin);
+    Result := 1;
+  end
+  else if field = 'fps' then
+  begin
+    L.PushInteger(Engine.FPS);
     Result := 1;
   end;
 end;
@@ -2419,6 +2436,7 @@ begin
     State.Register(Name, 'circle', Self, Self.Circle_func);
     State.Register(Name, 'triangle', Self, Self.Triangle_func);
     State.Register(Name, 'rectangle', Self, Self.Rectangle_func);
+    State.Register(Name, 'clip', Self, Self.Clip_func);
     State.Register(Name, 'image', Self, Self.Image_func);
     State.Register(Name, 'line', Self, Self.Line_func);
     State.Register(Name, 'point', Self, Self.Point_func);
@@ -4628,26 +4646,103 @@ begin
   Result := 0;
 end;
 
+// canvas.clip(x, y, w, h) clips everything drawn on this canvas afterwards to
+// the given rectangle; canvas.clip() with no arguments restores the whole
+// canvas. Useful for split-screen viewports: draw a level, clip, draw the next.
+// Clips do NOT nest - pair each one with a plain clip().
+function TLuaCustomCanvas.Clip_func(L: PLua_State): integer; cdecl;
+var
+  x, y, w, h: integer;
+begin
+  if L.ArgsCount < 4 then
+    FScript.AddQueueObject(TClipEndObject.Create(Canvas))
+  else
+  begin
+    x := round(L.ToNumber(1));
+    y := round(L.ToNumber(2));
+    w := round(L.ToNumber(3));
+    h := round(L.ToNumber(4));
+    if (w < 0) or (h < 0) then
+    begin
+      L.PushNil;
+      L.PushString('clip: width and height must not be negative');
+      Exit(2);
+    end;
+    FScript.AddQueueObject(TClipBeginObject.Create(Canvas, x, y, w, h));
+  end;
+  Result := 0;
+end;
+
 // x.image(x, y, file [, scale]) paints a picture on the canvas: (x, y) is its
 // top-left corner (like text and rectangles) and scale grows the file's own
 // pixels (1 = native, omitted). The current color tints the picture, so setting
 // x.alpha first fades it. The file is looked up the way every other script asset
 // is (script folder, then the engine's own) and its texture is cached, so
 // drawing the same picture every frame costs nothing.
+//
+// x.image(x, y, file, sx, sy, sw, sh [, scale]) paints only that rectangle of
+// the file - the atlas call: cut a dozen pieces out of one big PNG and the
+// engine still holds one texture, not a dozen. The rect is in the file's own
+// pixels, so it survives any scale.
+//
+// x.image(x, y, file, sx, sy, sw, sh, mx, my [, scale]) adds a mask: the
+// alpha of each pixel comes from the mask rectangle of the same file whose
+// top-left corner is (mx, my), using the mean of that pixel's red, green and
+// blue. That is the packed-atlas layout Mappy writes, where a tile's
+// silhouette sits beside it in the picture.
 function TLuaCustomCanvas.Image_func(L: Plua_State): integer;
 cdecl;
 var
   c: integer;
   x, y: integer;
   scale: Single;
+  Src, Mask: TRect;
 begin
   c := L.ArgsCount;
   x := round(L.ToNumber(1));
   y := round(L.ToNumber(2));
   scale := 1;
-  if (c >= 4) and L.IsNumber(4) then
-    scale := L.ToNumber(4);
-  FScript.AddQueueObject(TDrawImageObject.Create(Canvas, x, y, L.ToString(3), scale));
+  if c >= 9 then
+  begin
+    //masked atlas tile: rect plus the mask's top-left corner
+    Src := Rect(round(L.ToNumber(4)), round(L.ToNumber(5)),
+      round(L.ToNumber(4)) + round(L.ToNumber(6)),
+      round(L.ToNumber(5)) + round(L.ToNumber(7)));
+    Mask := Rect(round(L.ToNumber(8)), round(L.ToNumber(9)),
+      round(L.ToNumber(8)) + Src.Width, round(L.ToNumber(9)) + Src.Height);
+    if (Src.Width < 0) or (Src.Height < 0) then
+    begin
+      L.PushNil;
+      L.PushString('image: source width and height must not be negative');
+      Exit(2);
+    end;
+    if (c >= 10) and L.IsNumber(10) then
+      scale := L.ToNumber(10);
+    FScript.AddQueueObject(TDrawImageMaskedObject.Create(Canvas, x, y, L.ToString(3),
+      Src, Mask, scale));
+  end
+  else if c >= 7 then
+  begin
+    //plain atlas tile: a source rect, no mask
+    Src := Rect(round(L.ToNumber(4)), round(L.ToNumber(5)),
+      round(L.ToNumber(4)) + round(L.ToNumber(6)),
+      round(L.ToNumber(5)) + round(L.ToNumber(7)));
+    if (Src.Width < 0) or (Src.Height < 0) then
+    begin
+      L.PushNil;
+      L.PushString('image: source width and height must not be negative');
+      Exit(2);
+    end;
+    if (c >= 8) and L.IsNumber(8) then
+      scale := L.ToNumber(8);
+    FScript.AddQueueObject(TDrawImageRegionObject.Create(Canvas, x, y, L.ToString(3), Src, scale));
+  end
+  else
+  begin
+    if (c >= 4) and L.IsNumber(4) then
+      scale := L.ToNumber(4);
+    FScript.AddQueueObject(TDrawImageObject.Create(Canvas, x, y, L.ToString(3), scale));
+  end;
   Result := 0;
 end;
 
@@ -5021,10 +5116,16 @@ end;
 function TLuaMusic.Play_func(L: Plua_State): integer; cdecl;
 var
   s: string;
+  aLoop: Boolean;
 begin
+  // music.play(file [, loop]) - loop keeps the track repeating until
+  // music.stop(). Default false so existing callers keep one-shot behaviour.
   s := L.ToString(1);
+  aLoop := False;
+  if L.ArgsCount >= 2 then
+    aLoop := L.ToBoolean(2);
   s := Res.GuessFileName(s, Res.WorkPath);
-  FScript.AddQueueObject(TPlayMusicFileObject.Create(s));
+  FScript.AddQueueObject(TPlayMusicFileObject.Create(s, aLoop));
   Result := 0;
 end;
 
@@ -7394,7 +7495,7 @@ end;
 function TLuaScript.Require_func(L: Plua_State): integer; cdecl;
 var
   aName, Stem, Resolved, aMsg: string;
-  Roots: array[0..1] of string;
+  Roots: array[0..2] of string;
   Extensions: array[0..1] of string;
   i, j: Integer;
 begin
@@ -7409,19 +7510,22 @@ begin
   Resolved := '';
 
   //the workspace comes first, then the app folder; inside each, a .tyro file
-  //comes before one of Tyro's own .lua scripts
+  //comes before one of Tyro's own .lua scripts. --modulepath= adds one more
+  //root at the end, which is how a test kept outside a game's folder can
+  //still require the game's own modules.
   Extensions[0] := '.tyro';
   Extensions[1] := '.lua';
   Roots[0] := Res.WorkPath;
   Roots[1] := Res.AppPath;
-  for i := 0 to 1 do
+  Roots[2] := Res.ModuleRoot;
+  for i := 0 to 2 do
     for j := 0 to 1 do
       if Resolved = '' then
         Resolved := ResolveInRoot(Stem + Extensions[j], Roots[i]);
   if Resolved = '' then
   begin
     L.PushNil;
-    L.PushString('require: ''' + aName + ''' is not a .tyro or .lua file inside the workspace or the app folder');
+    L.PushString('require: ''' + aName + ''' is not a .tyro or .lua file inside the workspace, the app folder or the module path');
     Exit(2);
   end;
 
@@ -8666,6 +8770,13 @@ begin
     Lua.State.RegisterMethod('circle', Self.Circle_func);
     Lua.State.RegisterMethod('triangle', Self.Triangle_func);
     Lua.State.RegisterMethod('rectangle', Self.Rectangle_func);
+    //sheet.image(x, y, file [, scale]) - composite an external PNG onto the
+    //paint sheet. Image_func lives on TLuaCustomCanvas and already draws
+    //through Self.Canvas, which is this sheet, so the binding is the whole fix:
+    //without it a sheet could paint shapes but never a loaded picture, which
+    //blocked baking atlases out of the original art from Lua.
+    Lua.State.RegisterMethod('image', Self.Image_func);
+    Lua.State.RegisterMethod('clip', Self.Clip_func);
     Lua.State.RegisterMethod('line', Self.Line_func);
     Lua.State.RegisterMethod('point', Self.Point_func);
     //properties: sheet.color, sheet.backcolor, sheet.pen, sheet.width ...

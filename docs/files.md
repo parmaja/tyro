@@ -57,5 +57,57 @@ And when a file name is one thought too many, `save("score", 120)` /
 script — see [Remembering between runs](timing.md#remembering-between-runs-save--load)
 below and [`help/save.md`](../help/save.md).
 
+## Modules: `require`
+
+`require("name")` runs another script and hands back whatever it `return`ed, so
+a game can keep its rules in one file and its painting in another:
+
+```lua
+-- player.tyro
+local P = {}
+function P.jump() ... end
+return P
+```
+
+```lua
+-- game.tyro, in the same folder
+local P = require("player")
+P.jump()
+```
+
+The name is a path stem: `.tyro` is tried before `.lua`, and dots work as
+folders (`require("lib.car")` reaches `lib/car.tyro`). A module that returns a
+value is cached by the file it came from, so requiring it again — as `"car"`,
+`"car.tyro"` or `"lib.car"` — hands the same value straight back.
+
+**Where it looks.** Only three places, in this order:
+
+1. the **workspace** — which the engine sets to the folder of the script you
+   ran, *not* the folder you started `tyro.exe` from;
+2. the **app folder** (`bin/`, beside the executable);
+3. the **module path**, if `--modulepath=<dir>` named one.
+
+A module outside those three is refused with `nil` plus a message; it never
+raises. That sandbox is deliberate — `require` replaces the stock loader
+precisely so a script cannot pull code in from anywhere on disk.
+
+> **When you need the module path.** Rule 1 means `require` is tied to the
+> *script's* folder, so a script kept somewhere else cannot reach a game's
+> modules. The project's own rule is that a game's tests live in `temp/` while
+> the game lives in `games/<game>/`, which is exactly that case:
+>
+> ```
+> bin\tyro.exe temp\probe_states.tyro --exit --modulepath=games\roadfighter
+> ```
+>
+> Without the switch the `require` in that probe answers `nil` and a message;
+> with it the game's modules load. The root is opt-in, appended after the two
+> existing ones, and kept only when the folder really exists — a typo widens
+> the sandbox by nothing at all.
+
+See `tests/test_require.tyro` for the resolution rules and
+`tests/modulepath.tyro` for the extra root, run both with and without the
+switch.
+
 See `tests/test_openfile.tyro` for a runnable check of all of it.
 

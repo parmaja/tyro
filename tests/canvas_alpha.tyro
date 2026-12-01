@@ -1,0 +1,68 @@
+--======================================================================
+--  canvas_alpha.tyro - translucent canvas drawing composites correctly
+--======================================================================
+--  Run:  bin\tyro.exe tests\canvas_alpha.tyro --exit:5
+--
+--  Regression test for a blend-mode bug: painting into the canvas render
+--  texture used raylib's default BLEND_ALPHA, which applies SRC_ALPHA to
+--  the *alpha channel* as well as to the colour. Over an opaque black
+--  background that produced coverage a^2 + A(1-a) instead of a, so every
+--  translucent shape came out both too dim and too transparent. 18 games
+--  draw with canvas.alpha, so this was not a corner case.
+--
+--  A 50% white rectangle over opaque black must read (128,128,128,255):
+--  the colour halves, the coverage does not.
+--
+--  The pixels are checked by temp\verify_canvas_alpha.py, which reads
+--  canvas_alpha.png back - the same split tests\clip.tyro uses, because
+--  the engine has no Lua-side pixel reader.
+--======================================================================
+
+local W, H = 64, 64
+
+local out = openfile("canvas_alpha_out.txt", "w")
+if not out then
+  println("canvas_alpha.tyro: could not open canvas_alpha_out.txt")
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+local s = images.new(W, H, "alpha")
+check(s ~= nil, "created a sheet")
+
+-- Opaque black background
+s.color = colors.black
+s.alpha = 255
+s.rectangle(0, 0, W, H, true)
+
+-- 50% white on top
+s.color = colors.white
+s.alpha = 128
+s.rectangle(0, 0, W, H, true)
+
+-- and a fully opaque band below, so the check can tell a general blend
+-- failure from a wrong-alpha-only one. A literal hex colour rather than
+-- colors.red: the palette's "red" is raylib's (230,41,55), not ff0000.
+s.alpha = 255
+s.color = "ff0000"
+s.rectangle(0, 48, W, 16, true)
+
+check(images.save(s, "canvas_alpha.png"), "saved canvas_alpha.png")
+
+out:write("failures=" .. failures .. "\n")
+out:close()
+
+if failures > 0 then
+  println("canvas_alpha.tyro: " .. failures .. " check(s) failed")
+  exit(1)
+end
+println("canvas_alpha.tyro: all checks passed")

@@ -162,7 +162,10 @@ type
     procedure Shutdown;
     constructor Create;
     destructor Destroy; override;
-    procedure PlayMusicFile(FileName: utf8string);
+    procedure PlayMusicFile(FileName: utf8string; ALooping: Boolean = False);
+    //Stop every file-music stream started by PlayMusicFile and free it. The
+    //MML melodies are a separate system (StopMML), so music.stop() calls both.
+    procedure StopMusicFiles;
   end;
 
   //The glyph set a codepage name asks raylib to bake: array of Unicode
@@ -838,7 +841,7 @@ begin
   inherited Destroy;
 end;
 
-procedure TRayLibSound.PlayMusicFile(FileName: utf8string);
+procedure TRayLibSound.PlayMusicFile(FileName: utf8string; ALooping: Boolean = False);
 var
   Music: TRayMusic;
 begin
@@ -848,8 +851,10 @@ begin
     Music.MusicStream := LoadMusicStream(PUTF8Char(FileName));
     if Music.MusicStream.Stream.Buffer = nil then
       raise Exception.Create('Unable to load music: ' + FileName);
-    // music.play() is one-shot; completed streams are reclaimed below.
-    Music.MusicStream.Looping := False;
+    //A looping stream must never be reclaimed by TRayUpdateList.Update, which
+    //frees one-shot file music once it reports not-playing. Looping streams are
+    //only freed by StopMusicFiles (music.stop) or by shutdown.
+    Music.MusicStream.Looping := ALooping;
     Playing.Add(Music);
     RayUpdates.Add(Music);
     Music.Play;
@@ -857,6 +862,24 @@ begin
   finally
     Music.Free;
   end;
+end;
+
+procedure TRayLibSound.StopMusicFiles;
+var
+  I: Integer;
+  Music: TRayMusic;
+begin
+  if Playing = nil then
+    Exit;
+  //Backwards: each TRayMusic destructor removes itself from Playing (through
+  //the owned list) and from RayUpdates, so iterate a snapshot.
+  for I := Playing.Count - 1 downto 0 do
+    if TObject(Playing[I]) is TRayMusic then
+    begin
+      Music := TRayMusic(Playing[I]);
+      Music.Stop;
+      Playing.Delete(I); //frees it: destructor unloads the stream
+    end;
 end;
 
 function MouseX: Integer;

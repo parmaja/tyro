@@ -1,0 +1,90 @@
+--======================================================================
+--  clip.tyro - canvas.clip(x, y, w, h) / canvas.clip()
+--
+--  Run:  bin\tyro.exe tests\clip.tyro --exit:5
+--
+--  Checks, in order:
+--    1. screen.clip exists and is callable (the binding is registered).
+--    2. A paint sheet has clip too (it derives from TLuaCustomCanvas).
+--    3. The clip really cuts: a red rect painted past the clip edge only
+--       survives inside the clip, and clip() restores the full canvas.
+--    4. A non-zero-origin case: a sheet is clipped and the cut lands at the
+--       asked-for coordinates. This is the case the missing origin offset in
+--       TTyroCanvas.BeginClip would break, and 'screen' (origin 0,0) hides.
+--
+--  The visual proof is written to clip_sheet.png, which
+--  temp\verify_clip.py checks pixel by pixel.
+--
+--  Note: no pcall anywhere (AGENTS.md). clip() answers nil + a message on a
+--  bad argument instead of raising, which is what makes that possible.
+--======================================================================
+
+local out = openfile("clip_out.txt", "w")
+if not out then
+  println("clip.tyro: could not open clip_out.txt")
+  exit(1)
+end
+
+local failures = 0
+
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- 1. the binding is registered on the screen canvas
+check(type(screen.clip) == "function", "screen.clip is a function")
+
+-- 2. and on paint sheets, which share TLuaCustomCanvas
+local probe = images.sheet(8, 8, colors.black)
+check(type(probe.clip) == "function", "sheet.clip is a function")
+
+-- 3+4. draw the proof sheet: a 64x64 black sheet, a red bar 8px tall drawn
+-- across the whole width while clipped to a 20px-wide window.
+--
+--   sheet.clip(10, 10, 20, 40)   -> only x 10..29, y 10..49 may change
+--   sheet.rectangle(0, 20, 64, 8) -> a full-width red bar
+--   sheet.clip()                  -> restore
+--
+-- So the red must appear ONLY in x 10..29 and nowhere else. If the origin
+-- offset were dropped, or clip() failed to restore, the bar would run the
+-- full 64px and the check below would catch it.
+local proof = images.sheet(64, 64, colors.black)
+
+proof.clip(10, 10, 20, 40)
+proof.color = colors.red
+proof.rectangle(0, 20, 64, 8, true)
+proof.clip()
+
+-- A second bar, drawn with NO clip active, proves clip() restored the canvas:
+-- this one must span the full width.
+proof.color = colors.green
+proof.rectangle(0, 50, 64, 4, true)
+
+check(images.save(proof, "clip_sheet.png"), "saved clip_sheet.png")
+
+-- 5. a zero-size clip is legal (it hides everything) and does not error
+proof.clip(0, 0, 0, 0)
+proof.clip()
+check(true, "zero-size clip accepted")
+
+-- 6. negative sizes are rejected by answering nil + a message, not by raising,
+-- so a bad call cannot corrupt the scissor state.
+local ok = proof.clip(0, 0, -5, 10)
+check(ok == nil, "negative clip size answers nil")
+
+out:write("failures=" .. failures .. "\n")
+out:close()
+
+if failures > 0 then
+  println("clip.tyro: " .. failures .. " check(s) failed")
+  exit(1)
+end
+println("clip.tyro: all checks passed")

@@ -1,0 +1,10 @@
+--======================================================================
+--  modulepath_mod.tyro - a module that lives OUTSIDE the caller's folder
+--======================================================================
+--  Loaded by modulepath.tyro, which runs from tests/ and names this
+--  folder with --modulepath=modulepath_lib. It must never be found by a
+--  plain require() from tests/, so the test can prove the extra root is
+--  what made it work and not an accident of the workspace.
+--======================================================================
+
+return { name = "modulepath_mod.tyro", answer = 7 * 6 }

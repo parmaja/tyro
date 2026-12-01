@@ -73,6 +73,58 @@ A script that armed an `after()`/`every()` timer counts as a scene too: a
 pending timer keeps the engine driving the frame even with no `update()` or
 `draw()` defined, so `after(3000, exit)` alone is a whole (three second) run.
 
+### Changing the frame rate: `window.fps`
+
+The target rate comes from `fps=` in `tyro.conf`; a script can override it at
+run time:
+
+```lua
+window.fps = 60     -- ask the engine for 60 frames per second
+```
+
+Accepted range is 10..1000; anything outside is ignored. The change is **queued
+to the engine thread** (raylib's `SetTargetFPS` is main-thread only), so:
+
+* **the getter reads stale for one frame.** `window.fps = 120` followed
+  immediately by `window.fps` still answers the old value — the write has not
+  been applied yet. Read it back on a later frame.
+* it is a **frame pacing** setting, not a simulation step. `update(dt)` is
+  called once per presented frame, so at a higher rate `dt` shrinks and
+  everything written per frame runs more often. If the game logic needs a fixed
+  step (physics, replay determinism), accumulate `dt` and step the simulation
+  yourself — see the note below.
+* pacing is not observable in a headless run: `--exit:N` exits the script on a
+  timer, so the frame rate you measure there is not the configured one.
+
+### Fixed-step simulation on top of a variable `update(dt)`
+
+`update(dt)` runs once per *rendered* frame, which is what you want for drawing
+but not for deterministic gameplay: the same script at 30 Hz and at 144 Hz
+would move the world by different amounts if it stepped logic per call. Keep
+the render loop and run the simulation on its own clock:
+
+```lua
+local STEP = 1 / 37          -- the simulation's own rate
+local acc = 0
+
+function update(dt)
+    acc = acc + dt
+    -- cap the catch-up so a hitch (or a debugger pause) cannot spiral
+    if acc > 0.25 then acc = 0.25 end
+    while acc >= STEP do
+        simulate(STEP)        -- fixed step: same result on any frame rate
+        acc = acc - STEP
+    end
+end
+
+function draw()
+    render(acc / STEP)        -- optional: interpolate with the leftover
+end
+```
+
+With that shape the game plays identically at any `window.fps`, and a replay
+recorded as a list of fixed steps reproduces exactly.
+
 ## Scene timers: `after(fn)` / `every(fn)`
 
 Callbacks on the engine's own beat — no `while` loop, no `sleep()` pacing:

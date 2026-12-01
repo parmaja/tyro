@@ -38,6 +38,13 @@ const
   cMainMargin = 0;
   cDefaultWindowWidth = 640;
   cDefaultWindowHeight = 480;
+  //OpenGL blend factors and equations, for the separate-alpha blend that keeps
+  //a render texture's coverage from decaying (see TTyroTextureCanvas.BeginDraw).
+  //rlgl takes the raw GL enums here, and they are stable across GL versions.
+  cGLSrcAlpha = $0302;
+  cGLOne = 1;
+  cGLOneMinusSrcAlpha = $0303;
+  cGLFuncAdd = $8006;
   //Default screen shake amplitude in pixels (used when Shake gets no power)
   cShakePower = 10;
 
@@ -263,6 +270,10 @@ type
     constructor Create;
     destructor Destroy; override;
     function Texture(const AFileName: string): TTexture2D;
+    //A texture for one rectangle of a file, with its alpha replaced by the
+    //greyscale of AMask (see DrawImageMasked). Built once and cached under the
+    //two rects, so a masked atlas pays the per-pixel work once, not per frame.
+    function MaskedTexture(const AFileName: string; const ARect, AMask: TRect): TTexture2D;
     //Unloads every cached texture; the engine calls it while the GL context is
     //still alive (see TTyroEngine.Destroy).
     procedure Clear;
@@ -357,6 +368,22 @@ type
     //AScale (1 = its own pixels). The color tints the texture, alpha included,
     //so x.alpha fades an image just like it fades a rectangle.
     procedure DrawImage(X, Y: Integer; const AFileName: string; AScale: Single; Color: TColor);
+
+    //Image region: the same picture, but only the ARect part of it, drawn at
+    //(X, Y) and grown by AScale. One texture stays cached for every rectangle
+    //cut from it, so an atlas of small pieces costs one upload rather than one
+    //per piece - and the color tints it exactly as DrawImage does.
+    procedure DrawImageRegion(X, Y: Integer; const AFileName: string; const ARect: TRect;
+      AScale: Single; Color: TColor);
+
+    //Image region with a mask: the ARect part of the picture, but its alpha
+    //comes from AMask - the mean of that pixel's red, green and blue. This is
+    //the masked-atlas layout Mappy and friends write: a tile sits at its rect
+    //and the very same rectangle repeated beside it holds a greyscale
+    //silhouette. Without the mask the tile's own alpha is whatever the artist
+    //left behind, which for a packed atlas is usually solid.
+    procedure DrawImageMasked(X, Y: Integer; const AFileName: string; const ARect,
+      AMask: TRect; AScale: Single; Color: TColor);
     //End of drawing functions
 
     function MeasureText(const Text: string): Single;
@@ -587,6 +614,13 @@ type
     Fonts: TTyroFontBook;
     Config: TConfFile;
     WorkPath: utf8string;
+    //One extra folder `require` may load modules from, on top of the
+    //workspace and the app folder. It exists so a script can load modules
+    //that live beside *another* script: a game's rules in games/<game>/,
+    //driven by a test kept in tests/ or temp/ the way this project's own
+    //rules require. Set from --modulepath= and resolved against WorkPath
+    //by ResolveModulePath once the script's own folder is known.
+    ModulePath: utf8string;
     AppPath: utf8string;
     AppName: utf8string;
     //The raw command line parameters, without the executable (tyro.exe).
@@ -595,6 +629,11 @@ type
     function GuessFileName(const FileName: string; InDirectory: string = ''): string;
     function IsPathInside(const AFileName, ARoot: string): Boolean;
     function IsPathInsideWorkspace(const AFileName: string): Boolean;
+    //The extra require() root as an absolute path, or '' when none was
+    //asked for or the folder is not there. Resolved on every call because
+    //--modulepath= is read before the script's own folder is known, and a
+    //typo must widen the sandbox by nothing at all.
+    function ModuleRoot: string;
     function Find(const ResName, ResType: string): TTyroResource; overload;
     procedure Load; virtual;
     procedure Add(const ResName, ResType: string; const ResData: rawbytestring); overload;
@@ -981,10 +1020,22 @@ begin
 end;
 
 procedure TTyroCanvas.FillTriangle(X1, Y1, X2, Y2, X3, Y3: Integer; Color: TColor);
+var
+  AX, AY, BX, BY, CX, CY, Tmp: Integer;
 begin
-  RayLib.DrawTriangle(Vector2Of(X1 + FOrigin.X, Y1 + FOrigin.Y),
-    Vector2Of(X2 + FOrigin.X, Y2 + FOrigin.Y),
-    Vector2Of(X3 + FOrigin.X, Y3 + FOrigin.Y), Color);
+  // raylib fills only counter-clockwise triangles. Normalise the winding so
+  // both clockwise and counter-clockwise scripts (images.poly) get a fill.
+  AX := X1; AY := Y1;
+  BX := X2; BY := Y2;
+  CX := X3; CY := Y3;
+  if (BX - AX) * (CY - AY) - (BY - AY) * (CX - AX) > 0 then
+  begin
+    Tmp := BX; BX := CX; CX := Tmp;
+    Tmp := BY; BY := CY; CY := Tmp;
+  end;
+  RayLib.DrawTriangle(Vector2Of(AX + FOrigin.X, AY + FOrigin.Y),
+    Vector2Of(BX + FOrigin.X, BY + FOrigin.Y),
+    Vector2Of(CX + FOrigin.X, CY + FOrigin.Y), Color);
   SetCurrent(X3, Y3);
 end;
 
@@ -1073,6 +1124,63 @@ begin
     AScale := 1;
   // The whole texture maps onto the destination rectangle, so the picture keeps
   // its own pixels at scale 1 and grows from its top-left corner beyond it.
+  Dest := RectangleOf(X, Y, Tex.Width * AScale, Tex.Height * AScale);
+  RayLib.DrawTexturePro(Tex, RectangleOf(0, 0, Tex.Width, Tex.Height),
+    OffsetRectangle(Dest), Vector2Of(0, 0), 0, Color);
+end;
+
+procedure TTyroCanvas.DrawImageRegion(X, Y: Integer; const AFileName: string; const ARect: TRect;
+  AScale: Single; Color: TColor);
+var
+  Tex: TTexture2D;
+  Src, Dest: TRectangle;
+  Sx, Sy, Sw, Sh: Integer;
+begin
+  Tex := ImageStore.Texture(AFileName);
+  if Tex.id <= 0 then
+    Exit;
+  if AScale <= 0 then
+    AScale := 1;
+  // The source rectangle is clamped to the texture so a rect taken from a stale
+  // .mg2 cannot read past the image (raylib would sample outside the atlas).
+  Sx := ARect.Left;
+  if Sx < 0 then
+    Sx := 0
+  else if Sx > Tex.Width then
+    Sx := Tex.Width;
+  Sy := ARect.Top;
+  if Sy < 0 then
+    Sy := 0
+  else if Sy > Tex.Height then
+    Sy := Tex.Height;
+  Sw := ARect.Width;
+  if Sw <= 0 then
+    Sw := Tex.Width - Sx;
+  if Sw > Tex.Width - Sx then
+    Sw := Tex.Width - Sx;
+  Sh := ARect.Height;
+  if Sh <= 0 then
+    Sh := Tex.Height - Sy;
+  if Sh > Tex.Height - Sy then
+    Sh := Tex.Height - Sy;
+  if (Sw <= 0) or (Sh <= 0) then
+    Exit;
+  Src := RectangleOf(Sx, Sy, Sw, Sh);
+  Dest := RectangleOf(X, Y, Sw * AScale, Sh * AScale);
+  RayLib.DrawTexturePro(Tex, Src, OffsetRectangle(Dest), Vector2Of(0, 0), 0, Color);
+end;
+
+procedure TTyroCanvas.DrawImageMasked(X, Y: Integer; const AFileName: string; const ARect,
+  AMask: TRect; AScale: Single; Color: TColor);
+var
+  Tex: TTexture2D;
+  Dest: TRectangle;
+begin
+  Tex := ImageStore.MaskedTexture(AFileName, ARect, AMask);
+  if Tex.id <= 0 then
+    Exit;
+  if AScale <= 0 then
+    AScale := 1;
   Dest := RectangleOf(X, Y, Tex.Width * AScale, Tex.Height * AScale);
   RayLib.DrawTexturePro(Tex, RectangleOf(0, 0, Tex.Width, Tex.Height),
     OffsetRectangle(Dest), Vector2Of(0, 0), 0, Color);
@@ -1217,6 +1325,19 @@ procedure TTyroTextureCanvas.BeginDraw;
 begin
   inherited;
   RayLib.BeginTextureMode(FTexture);
+  //A render texture is an offscreen canvas, so what it stores is the drawing
+  //*and* its coverage - that coverage is what lets the texture be composited
+  //later without a hard edge. raylib's default blend applies SRC_ALPHA to every
+  //channel, alpha included, so painting a 50% shape into it leaves
+  //    A = a*a + A*(1-a)     instead of     A = a + A*(1-a)
+  //and the coverage decays with every layer painted on top. The final composite
+  //then multiplies the colour by that decayed alpha, so the picture dims in
+  //proportion to how many translucent layers it took. Asking for the alpha
+  //channel to use (ONE, ONE_MINUS_SRC_ALPHA) instead keeps the RGB blend exactly
+  //as before and only fixes the coverage.
+  RayLib.rlSetBlendFactorsSeparate(cGLSrcAlpha, cGLOneMinusSrcAlpha,
+    cGLOne, cGLOneMinusSrcAlpha, cGLFuncAdd, cGLFuncAdd);
+  RayLib.BeginBlendMode(Ord(BLEND_CUSTOM_SEPARATE));
 end;
 
 constructor TTyroTextureCanvas.Create(AWidth, AHeight: Integer);
@@ -1434,6 +1555,10 @@ end;
 
 procedure TTyroTextureCanvas.EndDraw;
 begin
+  //Back to raylib's default alpha blend before leaving the texture: the blend
+  //mode is global state, and the code that composites the canvas to the screen
+  //(and everything drawn after it) expects the ordinary one.
+  RayLib.EndBlendMode;
   RayLib.EndTextureMode();
   inherited;
 end;
@@ -1769,6 +1894,15 @@ begin
     Config.MergeFromFile(aFileNameEx);
   Config.MergeArguments;
   WorkPath := ExpandToPath(Config.ReadString('workpath', WorkPath), WorkPath);
+  //The extra module root for require(), exactly as typed. It is resolved
+  //later, by ModuleRoot, because at this point the script's own folder is
+  //not known yet - and a relative --modulepath= should be read the way the
+  //user typed it, from the shell's folder.
+  //The argument parser keeps a switch's leading dash, so --modulepath= lands
+  //under '-modulepath'; a modulepath= line in tyro.conf lands without one.
+  ModulePath := Trim(Config.ReadString('-modulepath', ''));
+  if ModulePath = '' then
+    ModulePath := Trim(Config.ReadString('modulepath', ''));
 end;
 
 function TTyroResources.GuessFileName(const FileName: string; InDirectory: string): string;
@@ -1836,6 +1970,25 @@ end;
 function TTyroResources.IsPathInsideWorkspace(const AFileName: string): Boolean;
 begin
   Result := IsPathInside(AFileName, WorkPath);
+end;
+
+// The extra require() root, resolved and existence-checked. A relative
+// --modulepath= is read from where the shell stands first (which is what a
+// user typing "tyro temp/x.tyro --modulepath=games/roadfighter" means), then
+// from the workspace - the same two-step FindScriptOnCommandLine uses for the
+// script itself.
+function TTyroResources.ModuleRoot: string;
+var
+  aCandidate: string;
+begin
+  Result := '';
+  if Trim(ModulePath) = '' then
+    Exit;
+  aCandidate := ExpandFileName(ModulePath);
+  if not SysUtils.DirectoryExists(aCandidate) then
+    aCandidate := ExpandToPath(ModulePath, WorkPath);
+  if SysUtils.DirectoryExists(aCandidate) then
+    Result := aCandidate;
 end;
 
 function TTyroResources.Find(const ResName, ResType: string): TTyroResource;
@@ -1954,6 +2107,99 @@ begin
     if Tex.id > 0 then
       RayLib.UnloadTexture(Tex);
   FItems.Clear;
+end;
+
+// Builds (once) the texture for one rectangle of a file with its alpha taken
+// from a greyscale mask rectangle - the packed-atlas layout where a tile's
+// silhouette sits beside it in the same image. Alpha is the mean of the mask
+// pixel's red, green and blue, so a white mask is opaque and a black one is
+// invisible, with greys in between.
+//
+// The result is cached under the file plus both rects: a level that draws the
+// same 20 tiles thousands of times pays this per-pixel pass 20 times, at the
+// first frame each tile appears, and never again.
+function TTyroImageStore.MaskedTexture(const AFileName: string;
+  const ARect, AMask: TRect): TTexture2D;
+var
+  FileName, Key: string;
+  Source, Cropped, Masked: TImage;
+  SrcData, MaskData: PByte;
+  Sx, Sy, Mx, My, I, J, Alpha, RowBytes: Integer;
+  P: PByte;
+begin
+  Result := Default(TTexture2D);
+  if AFileName = '' then
+    Exit;
+  FileName := Res.GuessFileName(AFileName);
+  Key := FileName + '|' + IntToStr(ARect.Left) + ',' + IntToStr(ARect.Top) + ',' +
+    IntToStr(ARect.Width) + ',' + IntToStr(ARect.Height) + '|' +
+    IntToStr(AMask.Left) + ',' + IntToStr(AMask.Top);
+  if FItems.TryGetValue(Key, Result) then
+    Exit;
+
+  Result := Default(TTexture2D);
+  Source := RayLib.LoadImage(PUTF8Char(UTF8String(FileName)));
+  if not RayLib.IsImageValid(Source) then
+  begin
+    RayLib.UnloadImage(Source);
+    FItems.Add(Key, Result);
+    Exit;
+  end;
+  try
+    // raylib only guarantees the byte order of a known format; ask for RGBA8
+    // so the pointer arithmetic below is four bytes a pixel, red first.
+    RayLib.ImageFormat(Source, Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
+    SrcData := Source.Data;
+
+    // Clamp the tile and the mask into the picture, so a stale .mg2 cannot
+    // read outside it.
+    Sx := ARect.Left;
+    Sy := ARect.Top;
+    if Sx < 0 then Sx := 0;
+    if Sy < 0 then Sy := 0;
+    if Sx >= Source.Width then Sx := Source.Width - 1;
+    if Sy >= Source.Height then Sy := Source.Height - 1;
+    Mx := AMask.Left;
+    My := AMask.Top;
+    if Mx < 0 then Mx := 0;
+    if My < 0 then My := 0;
+
+    Cropped := RayLib.ImageFromImage(Source,
+      RectangleOf(Sx, Sy, ARect.Width, ARect.Height));
+    if not RayLib.IsImageValid(Cropped) then
+    begin
+      RayLib.UnloadImage(Cropped);
+      Exit;
+    end;
+    try
+      RayLib.ImageFormat(Cropped, Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
+      RowBytes := Source.Width * 4;
+      for J := 0 to Cropped.Height - 1 do
+      begin
+        for I := 0 to Cropped.Width - 1 do
+        begin
+          Alpha := 255;
+          if (Mx + I < Source.Width) and (My + J < Source.Height) then
+          begin
+            MaskData := SrcData + (My + J) * RowBytes + (Mx + I) * 4;
+            // mean of red, green and blue - the original's own rule
+            Alpha := (Integer(MaskData[0]) + Integer(MaskData[1]) +
+              Integer(MaskData[2])) div 3;
+          end;
+          P := PByte(Cropped.Data) + J * Cropped.Width * 4 + I * 4;
+          P[3] := Byte(Alpha);
+        end;
+      end;
+      Result := RayLib.LoadTextureFromImage(Cropped);
+      if not RayLib.IsTextureValid(Result) then
+        Result := Default(TTexture2D);
+    finally
+      RayLib.UnloadImage(Cropped);
+    end;
+  finally
+    RayLib.UnloadImage(Source);
+  end;
+  FItems.Add(Key, Result);
 end;
 
 { TTyroTheme }

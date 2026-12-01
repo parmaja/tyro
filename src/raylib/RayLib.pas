@@ -1185,6 +1185,12 @@ var
   BeginBlendMode: procedure(mode: integer); cdecl = nil;
   // End blending mode (reset to default: alpha blending)
   EndBlendMode: procedure; cdecl = nil;
+  // Separate blend factors: the RGB channels and the alpha channel get their
+  // own source/destination factors. The single-factor form above applies
+  // SRC_ALPHA to the alpha channel too, which squares the coverage when
+  // painting into a render texture (a + A(1-a) becomes a*a + A(1-a)).
+  rlSetBlendFactorsSeparate: procedure(glSrcRGB, glDstRGB, glSrcAlpha,
+    glDstAlpha, glEqRGB, glEqAlpha: Integer); cdecl = nil;
   // Begin scissor mode (define screen area for following drawing)
   BeginScissorMode: procedure(x: Integer; y: Integer; width: Integer; height: Integer); cdecl = nil;
   // End scissor mode
@@ -2772,6 +2778,7 @@ begin
   GetAddress(@EndShaderMode, 'EndShaderMode');
   GetAddress(@BeginBlendMode, 'BeginBlendMode');
   GetAddress(@EndBlendMode, 'EndBlendMode');
+  GetAddress(@rlSetBlendFactorsSeparate, 'rlSetBlendFactorsSeparate');
   GetAddress(@BeginScissorMode, 'BeginScissorMode');
   GetAddress(@EndScissorMode, 'EndScissorMode');
   GetAddress(@BeginVrStereoMode, 'BeginVrStereoMode');

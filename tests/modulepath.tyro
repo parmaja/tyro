@@ -1,0 +1,91 @@
+--======================================================================
+--  modulepath.tyro - --modulepath=<dir> gives require() one extra root
+--
+--  Run:  bin\tyro.exe tests\modulepath.tyro --exit --modulepath=tests\modulepath_lib
+--        bin\tyro.exe tests\modulepath.tyro --exit absent
+--
+--  Why this exists: require() searches the workspace (which the engine
+--  forces to the *script's own folder*) and then the app folder. That is
+--  the right sandbox, but it leaves one real case stranded - a script
+--  that needs a module kept beside a *different* script. This project
+--  hits it directly: AGENTS.md says a game's tests live in temp/, while
+--  the game's modules live in games/<game>/, so the test could not load
+--  the thing it is testing.
+--
+--  --modulepath=<dir> adds exactly one more root, after the two existing
+--  ones. It is opt-in and existence-checked, so it widens the sandbox only
+--  when a folder is really there - a typo grants nothing.
+--
+--  Two modes, because "the sandbox still holds" is the half that matters
+--  most and it can only be seen in a run *without* the switch:
+--
+--    (no word)   the module lives in tests/modulepath_lib/ and MUST load
+--    `absent`    the same script with no --modulepath=: the module MUST
+--                be refused, proving the extra root is what found it
+--
+--  Each mode writes its own golden, and tests/run_roadmap02.ps1 runs both.
+--  (exit() does not set the process exit code, so the goldens are what the
+--  runner checks - `failures=0` in each.)
+--======================================================================
+
+-- The mode word: the first argument after the script that is not a switch.
+local MODE = "present"
+if args then
+  for i = 2, #args do
+    if args[i] == "absent" then
+      MODE = "absent"
+    end
+  end
+end
+
+local GOLDEN = (MODE == "absent") and "modulepath_absent_out.txt"
+  or "modulepath_out.txt"
+
+local out = openfile(GOLDEN, "w")
+if not out then
+  println("modulepath.tyro: could not open " .. GOLDEN)
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  out:write((ok and "PASS " or "FAIL ") .. what .. "\n")
+  if not ok then failures = failures + 1 end
+end
+
+-- The module lives in tests/modulepath_lib/, which is neither the script's
+-- folder (tests/) nor the app folder (bin/), so only --modulepath= reaches
+-- it. One require() serves both modes; what changes is what we expect.
+local m, err = require("modulepath_mod")
+
+if MODE == "absent" then
+  -- 1. the sandbox holds: with no extra root the module is unreachable
+  check(m == nil, "without --modulepath= the module is refused")
+  check(type(err) == "string" and err:find("module path", 1, true) ~= nil,
+    "the refusal names the module path as a place it looked")
+  if m ~= nil then
+    out:write("      LEAK: loaded " .. tostring(m.name) .. "\n")
+  end
+else
+  -- 2. with the switch the same require() finds it and gets its value
+  check(m ~= nil, "require finds a module in the module path")
+  if m then
+    check(m.answer == 42, "the module returned its value (" .. tostring(m.answer) .. ")")
+    check(m.name == "modulepath_mod.tyro", "it is the expected file (" .. tostring(m.name) .. ")")
+  else
+    out:write("      message: " .. tostring(err) .. "\n")
+  end
+
+  -- 3. a name in no root at all is still refused
+  local bad = require("no_such_module_anywhere")
+  check(bad == nil, "an unknown module is still refused")
+end
+
+out:write("failures=" .. failures .. "\n")
+out:close()
+
+if failures > 0 then
+  println("modulepath.tyro [" .. MODE .. "]: " .. failures .. " check(s) failed")
+  exit(1)
+end
+println("modulepath.tyro [" .. MODE .. "]: all checks passed")

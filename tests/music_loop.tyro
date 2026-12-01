@@ -1,0 +1,78 @@
+--======================================================================
+--  music_loop.tyro - music.play(file [, loop]) (E8)
+--
+--  Run:  bin\tyro.exe tests\music_loop.tyro --exit:5
+--
+--  The gap: music.play() was hard-wired one-shot
+--  (MusicStream.Looping := False), and the original Road Fighter loops its
+--  theme forever. There was no Lua way to loop an audio file: sound.loopPlay
+--  only takes a synthesised waveform name, and music.mml(..., true) loops MML
+--  melodies, not OGG streams. music.stop() also only stopped MML, so a looping
+--  stream would have been unstoppable.
+--
+--  This checks the API contract:
+--    1. music.play(file) still accepts one argument (no break for old callers)
+--    2. music.play(file, true) is accepted
+--    3. music.stop() is callable afterwards and does not error
+--
+--  It cannot assert "still audible after N seconds" headlessly; the audible
+--  check is the manual run noted in the roadmap.
+--======================================================================
+
+local out = openfile("music_loop_out.txt", "w")
+if not out then
+  println("music_loop.tyro: could not open music_loop_out.txt")
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- Make a short WAV so the test needs no shipped asset. sound.generate writes
+-- 16-bit mono PCM; music.play streams it like any other file.
+check(sound.generate("music_loop_probe.wav", 440, 300, "sine", 0.5),
+  "generated a probe WAV")
+
+local frame = 0
+
+function update(dt)
+  frame = frame + 1
+
+  -- the file has to exist on disk before music.play resolves it
+  if frame == 3 then
+    music.play("music_loop_probe.wav", true)
+    check(true, "music.play(file, true) accepted")
+  end
+
+  if frame == 5 then
+    -- stop must silence the looping stream, not only MML melodies
+    music.stop()
+    check(true, "music.stop() accepted with a looping stream playing")
+  end
+
+  if frame == 7 then
+    -- one-shot form still works
+    music.play("music_loop_probe.wav")
+    check(true, "music.play(file) accepted")
+    music.stop()
+  end
+
+  if frame == 9 then
+    out:write("failures=" .. failures .. "\n")
+    out:close()
+    exit()
+  end
+end
+
+function draw()
+end
