@@ -1,0 +1,89 @@
+# Road Fighter — a Tyro port
+
+A port of the 1984 Konami arcade game, following the Python/SDL2 remake in
+`D:\lab\python\roadfighter`.
+
+**This game is GPLv2** (see [`LICENSE`](LICENSE) in this folder). The Tyro
+engine it runs on stays MIT — the two are compatible, and the engine patches
+this port needed are generic features with no Road Fighter code in them.
+
+## Run it
+
+```
+bin\tyro.exe games\roadfighter\roadfighter.tyro
+```
+
+Optional words after the script name:
+
+| Word | Effect |
+|------|--------|
+| `seed <n>` | Pin the random stream. Same seed, same game — this is what makes a replay reproduce exactly |
+| `level <n>` | Start at level 1..6, like the original's `--start-level` |
+| `state <name>` | Start in `presentation`, `konami`, `menu`, `interlevel`, `playing` or `gameover` — skips the cards, which is how a screenshot run reaches a state |
+
+```
+bin\tyro.exe games\roadfighter\roadfighter.tyro state menu --exit:5 --screenshot:4
+```
+
+## The two clocks
+
+This is the one design decision worth knowing before reading the code.
+
+The Python original ticks at **27 ms** (`REDRAWING_PERIOD`), i.e. **37.04 Hz**,
+and every constant is counted in ticks of that length: fuel, the semaphore, the
+car spawn interval, every fade. Running those numbers at 60 Hz would play the
+whole game **1.62× too fast**.
+
+So the port runs two clocks:
+
+| Clock | Rate | What it drives |
+|-------|------|----------------|
+| render | 60 Hz (`window.fps`) | `update(dt)` and `draw()` — smoother than the source |
+| simulation | 37.04 Hz (`rf_const.STEP`) | one tick of the original game per accumulator step |
+
+`update(dt)` feeds an accumulator that steps the simulation in exact 27 ms
+slices; `draw()` paints whatever the last tick produced. A "tick" in this code
+always means a simulation tick, never a drawn frame.
+
+## Files
+
+| File | What is in it |
+|------|---------------|
+| `roadfighter.tyro` | the window, the loop, the accumulator, and every `draw_*` painter |
+| `rf_const.tyro` | every number, copied name-for-name from the original's `source/constants.py` |
+| `rf_input.tyro` | key bindings, press edges, "any key", key names, and scripted input for replays |
+| `rf_states.tyro` | the state machine — **no drawing**, so it can be tested headlessly and replayed |
+| `rf_map.tyro` | level loading, culling, and the per-layer draw through the canvas queue |
+| `make_assets.lua` | bakes the original `.mg2` maps into `maps/levelN.lua` |
+| `roadmap.md` | the port plan: measurements, engine gaps, phases, decisions |
+
+The split exists so the brain can be tested without a window:
+`temp/probe_states.tyro` drives the whole state machine, asserts every
+transition and its timing, and checks that a seed reproduces.
+
+```
+bin\tyro.exe temp\probe_states.tyro --exit --modulepath=games\roadfighter
+```
+
+(`--modulepath=` is there because the probe lives in `temp/` while the modules
+live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
+
+## State of the port
+
+| Phase | What | Status |
+|-------|------|--------|
+| 0 | engine fixes (`canvas.clip`, `sheet.image`, `music.play` loop, `window.fps`) | **done** |
+| 1 | skeleton + splash: state machine, every state drawn, menu, seeds | **done** |
+| 2 | map data + level rendering — all six levels pixel-exact | **done** |
+| 3 | the player car: physics verified tick-for-tick; visuals pending | in progress |
+| 4 | enemies, fuel, collisions | |
+| 5 | the rest: two players, options, replay | |
+
+The level renderer is not a placeholder: all six maps are baked from the
+original art and drawn quad-for-quad, and each one is **pixel-exact** against an
+independent Python reference compositor (`temp/rf_verify_levels.py`). The car's
+driving physics is likewise verified tick-for-tick against the original's own
+`CPlayerCarObject` over a 300-tick scripted run (`temp/probe_drive*.py`).
+
+What is still a placeholder: the car sprite itself (a white box in the shot
+above), the fuel gauge (a plain rectangle), and the scoreboard font.

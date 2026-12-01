@@ -1,0 +1,125 @@
+--======================================================================
+--  rf_const.tyro - Road Fighter: the numbers, in one place
+--======================================================================
+--  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
+--  folder). Every value here is copied from the Python original's
+--  source/constants.py, with the same name, so the two can be diffed.
+--
+--  One deliberate change of unit: the Python game ticks at 27 ms
+--  (REDRAWING_PERIOD), i.e. 37.04 Hz, and its timers count *frames*.
+--  This port keeps the same tick and the same frame counts, so a
+--  constant like PRESENTATION_FADE_TIME = 25 still means 25 ticks.
+--  The render loop runs at 60 Hz on top of the 37 Hz simulation, so a
+--  "frame" here is a simulation tick, never a drawn frame. See
+--  roadmap.md 2.5.
+--======================================================================
+
+local M = {}
+
+-- ---- Identity --------------------------------------------------------
+M.VERSION          = "v1.4"
+M.APPLICATION_NAME = "Road Fighter"
+M.GAMENAME         = "roadfighter"
+
+-- ---- Screen ----------------------------------------------------------
+-- The Python game's geometry, kept exactly: the art depends on it.
+M.SCREEN_X = 512
+M.SCREEN_Y = 384
+-- 384 + 64: the play window is one screen tall plus the 64 px the road
+-- scrolls into. CAR_APPEARING_OFFSET is where enemies enter from.
+M.PLAYING_WINDOW      = 384 + 64
+M.CAR_APPEARING_OFFSET = 384 + 32
+
+-- The strip width, i.e. the Python's game.dx. All six levels are 352 px
+-- wide, so this is a constant in practice; rf_states uses it only as the
+-- fallback before a map is loaded (see step_playing).
+M.ROAD_WIDTH = 352
+
+-- ---- Tick rate -------------------------------------------------------
+-- 27 ms per simulation tick == 37.04 Hz. The render rate is separate
+-- (RF_RENDER_HZ); the accumulator in roadfighter.tyro keeps them apart.
+M.REDRAWING_PERIOD = 27
+M.RENDER_HZ        = 60
+
+-- ---- State ids (source/constants.py) ---------------------------------
+M.QUIT_STATE         = -1
+M.KONAMI_STATE       =  0
+M.MENU_STATE         =  1
+M.DEMO_STATE         =  2
+M.PLAYING_STATE      =  3
+M.INTERLEVEL_STATE   =  4
+M.GAMEOVER_STATE     =  5
+M.PRESENTATION_STATE =  6
+
+-- ---- Timers, in ticks ------------------------------------------------
+M.FONT_SIZE              = 24
+M.FADE_TIME              = 25
+M.DEFAULT_START_DELAY    = 50
+M.EFFECT_LENGTH          = 25
+M.TEXT_EFFECT_LENGTH     = 16
+M.PRESENTATION_FADE_TIME = 25
+M.KONAMI_FADE_TIME       = 25
+M.INTERLEVEL_TIME        = 25
+M.GAMEOVER_TIME          = 25
+M.SEMAPHORE_TIME         = 25
+
+-- The presentation sequence: the disclaimer card holds 350 ticks
+-- (~9.5 s) and the retroremakes card takes over at 700 ticks. Both are
+-- skippable on a keypress, exactly as in the original.
+M.PRESENTATION_HOLD_1 = 350
+M.PRESENTATION_HOLD_2 = 700
+
+-- ---- Levels ----------------------------------------------------------
+M.NLEVELS = 6
+M.MAPS = {
+  "maps/level1.mg2", "maps/level2.mg2", "maps/level3.mg2",
+  "maps/level4.mg2", "maps/level5.mg2", "maps/level6.mg2",
+}
+
+-- ---- Object kinds (source/constants.py) ------------------------------
+M.CONSTITUTION_NONE   = 1
+M.CONSTITUTION_SOLID  = 2
+M.CONSTITUTION_CAR    = 4
+M.CONSTITUTION_PLAYER = 8
+M.CONSTITUTION_FUEL   = 16
+M.CONSTITUTION_WATER  = 32
+M.CONSTITUTION_OIL    = 64
+
+-- ---- Physics, 8.8 fixed point ----------------------------------------
+-- The Python game keeps the car's speed as speed * 256 in an integer;
+-- this port does the same, so the numbers below can be used verbatim.
+M.FP           = 256
+M.MIN_SPEED    = 0
+M.MAX_SPEED    = 24 * 256     -- 24 << 8
+M.MAX_ACCEL_RATE = -48
+M.BRAKE_RATE        = 16
+M.BRAKE_RATE_NO_FUEL = 64
+M.MAX_HSPEED   = 768
+M.BOUNCE_HSPEED = 880
+M.MAX_FUEL     = 2048
+M.FUEL_RECHARGE = 384
+M.FUEL_LOSS    = 256
+
+M.ENEMY_SPEED  = 13 * 256     -- 13 << 8
+M.ENEMY_HSPEED = 416
+M.CAR_INTERVAL = 38
+M.FENEMY_SPEED  = 24 * 256    -- 24 << 8
+M.FENEMY_HSPEED = 32 * 24
+
+-- ---- Helpers ---------------------------------------------------------
+
+-- A tick count in seconds, for anything that needs wall time.
+function M.ticks(n)
+  return n * M.REDRAWING_PERIOD / 1000
+end
+
+-- The simulation step in seconds: what one tick is worth to the
+-- accumulator in roadfighter.tyro.
+M.STEP = M.REDRAWING_PERIOD / 1000
+
+-- The engine's seeded rng, re-exported so the game can build its single
+-- instance from one place. rng(seed) -> r() is 0..<1, r(n) is 1..n,
+-- r(a, b) is a..b, and the same seed always replays the same stream.
+M.new_rng = rng
+
+return M

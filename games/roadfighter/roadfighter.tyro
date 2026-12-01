@@ -1,0 +1,433 @@
+--======================================================================
+--  ROAD FIGHTER - a Tyro port of the 1984 Konami arcade classic
+--======================================================================
+--  Port of the Python/SDL2 remake by Zaher Dirkey (D:\lab\python\roadfighter).
+--  This game is GPLv2 (see LICENSE in this folder); the Tyro engine itself
+--  stays MIT. Every gameplay number lives in rf_const.tyro, copied name for
+--  name from the original's source/constants.py.
+--
+--  Two clocks, on purpose (roadmap.md 2.5):
+--    * the SIMULATION ticks at 27 ms - 37.04 Hz - because the Python game's
+--      physics, fuel burn, spawn interval and every timer are counted in
+--      ticks of that length. Running those numbers at 60 Hz would play the
+--      whole game 1.62x too fast.
+--    * the RENDER runs at 60 Hz, so the port is smoother than the source
+--      without being faster.
+--  update(dt) is the render callback: it feeds an accumulator that steps the
+--  simulation in exact 27 ms slices. draw() paints whatever the simulation
+--  last produced.
+--
+--  States (source/constants.py):
+--    presentation -> konami -> menu -> interlevel -> playing -> gameover
+--  ESC backs out of a state, RETURN selects, F12 quits.
+--
+--  Files:
+--    rf_const.tyro   the numbers, copied from constants.py
+--    rf_input.tyro   key bindings, press edges, "any key"
+--    rf_states.tyro  the state machine (no drawing - testable headless)
+--    roadfighter.tyro  this file: the window, the loop, the painting
+--
+--  Run:  bin\tyro.exe games/roadfighter/roadfighter.tyro
+--        bin\tyro.exe games/roadfighter/roadfighter.tyro seed 42
+--======================================================================
+
+local C = require("rf_const")
+local K = require("rf_input")
+local S = require("rf_states")
+local M = require("rf_map")
+
+-- ---- Command line ----------------------------------------------------
+-- `seed <n>` pins the random stream (replays and probes); `level <n>`
+-- jumps straight into that level, which is what the original's
+-- --start-level does; `state <name>` starts in that state, which is how a
+-- screenshot run reaches the menu or the race without playing through
+-- the cards first (and how each state gets verified on its own).
+local SEED, START_LEVEL, START_STATE = 12345, nil, nil
+if args then
+  for i = 2, #args do
+    if args[i] == "seed" then
+      SEED = tonumber(args[i + 1]) or SEED
+    elseif args[i] == "level" then
+      START_LEVEL = tonumber(args[i + 1])
+    elseif args[i] == "state" then
+      START_STATE = args[i + 1]
+    end
+  end
+end
+
+-- ---- Window ----------------------------------------------------------
+-- The original's geometry, unchanged: 512x384 is what the art is drawn
+-- for. The render rate is set explicitly so the game looks the same
+-- whatever tyro.conf says.
+window.show(C.SCREEN_X, C.SCREEN_Y)
+window.fps = C.RENDER_HZ
+world.title = C.APPLICATION_NAME
+world.backcolor = colors.black
+
+local W, H = C.SCREEN_X, C.SCREEN_Y
+
+-- ---- The game --------------------------------------------------------
+local HI_FILE = "roadfighter.hi"
+local G = S.new(SEED, score.hi_load(HI_FILE, 0))
+if START_LEVEL then
+  G.level = math.max(1, math.min(C.NLEVELS, START_LEVEL))
+end
+
+-- `state <name>` skips the cards: the state machine is a plain table, so
+-- jumping is a matter of setting the id and recording it in the trail.
+if START_STATE then
+  local id = S.ID[START_STATE]
+  if id then
+    G.state = id
+    G.prev = id
+    G.ticks = 0
+    G.trail = { id }
+  else
+    println("roadfighter: unknown state '" .. START_STATE ..
+      "' (try " .. table.concat(S.ID_LIST, ", ") .. ")")
+  end
+end
+
+-- ---- Splash ----------------------------------------------------------
+-- The card is painted into the queue *before* any asset work, so the
+-- first frames have something to show while the rest of the file runs.
+-- draw() keeps it up for SPLASH_MIN seconds, then hands over to the game.
+local SPLASH_MIN = 0.6
+local splash_t = 0
+local booted = false
+
+local function splash_card(msg)
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+  canvas.color = colors.white
+  canvas.text_center(H / 2 - 30, "R O A D   F I G H T E R")
+  canvas.color = colors.gray
+  canvas.text_center(H / 2 + 2, C.VERSION)
+  canvas.color = colors.silver
+  canvas.text_center(H / 2 + 40, msg)
+end
+
+splash_card("loading...")
+
+-- ---- The level ------------------------------------------------------
+-- Loading is deferred to the first update() that needs it, not done here:
+-- a module that big is a disk read plus a few thousand table entries, and
+-- the splash must be on screen before that happens. LEVEL stays nil until
+-- a load succeeds, so the playing painter can say so instead of drawing
+-- an empty road.
+local LEVEL = nil
+local LEVEL_ID = nil
+local level_error = nil
+
+local function ensure_level()
+  if LEVEL and LEVEL_ID == G.level then
+    return true
+  end
+  local data, err = M.load(G.level)
+  if not data then
+    level_error = err
+    LEVEL, LEVEL_ID = nil, nil
+    return false
+  end
+  LEVEL, LEVEL_ID = data, G.level
+  level_error = nil
+
+  -- Put the car on the road where the original does: half the strip
+  -- width minus 30, and 128 px up from the bottom (game.py:192-196).
+  G.road_width = data.dx
+  if not G.car then
+    G.car = {}
+  end
+  G.car.x = math.floor(data.dx / 2) - 30
+  G.car.y = data.dy - 128
+  G.car.x_speed = 0
+  G.car.y_speed = 0
+  G.car.x_precision = 0
+  G.car.y_precision = 0
+  G.car.state = 1
+  G.fy = M.FY_START
+  return true
+end
+
+-- ---- Painting --------------------------------------------------------
+-- The state functions in rf_states.tyro are pure simulation; these paint
+-- the current state. They are separate so a replay can step the game
+-- without drawing, and so a stall never changes what the game did.
+
+local function fade_black(alpha)
+  if alpha <= 0 then return end
+  canvas.color = colors.black
+  canvas.alpha = math.min(255, math.max(0, math.floor(alpha)))
+  canvas.rectangle(0, 0, W, H, true)
+  canvas.alpha = 255
+end
+
+local function draw_presentation()
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+
+  if G.pres_state < 2 then
+    canvas.color = colors.silver
+    canvas.text_center(H / 2 - 40, "THIS GAME IS A REMAKE OF")
+    canvas.color = colors.white
+    canvas.text_center(H / 2 - 12, "ROAD FIGHTER")
+    canvas.color = colors.gray
+    canvas.text_center(H / 2 + 20, "(C) 1984 KONAMI")
+    canvas.color = colors.silver
+    canvas.text_center(H / 2 + 60, "for study and preservation")
+  else
+    canvas.color = colors.gold
+    canvas.text_center(H / 2 - 20, "RETROREMAKES")
+    canvas.color = colors.silver
+    canvas.text_center(H / 2 + 12, "a Python + SDL2 remake")
+  end
+
+  -- the fade the original does with surface_fader(): black over the card
+  local fade = G.pres_t / C.PRESENTATION_FADE_TIME
+  if fade < 1 then
+    fade_black((1 - math.max(0, fade)) * 255)
+  end
+
+  canvas.color = colors.darkgray
+  canvas.text_center(H - 28, "PRESS ANY KEY")
+end
+
+local function draw_konami()
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+  canvas.color = colors.white
+  canvas.text_center(H / 2 - 30, "K O N A M I")
+  canvas.color = colors.gray
+  canvas.text_center(H / 2 + 4, "1984")
+
+  local fade = G.konami_t / C.KONAMI_FADE_TIME
+  if fade < 1 then
+    fade_black((1 - math.max(0, fade)) * 255)
+  end
+end
+
+local function draw_menu()
+  local page = S.MENU_PAGES[G.menu_page]
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+
+  canvas.color = colors.gold
+  canvas.text_center(H / 2 - 120, "R O A D   F I G H T E R")
+
+  if G.menu_state >= 1 then
+    canvas.color = colors.white
+    canvas.text_center(H / 2 - 70, page.title)
+
+    local y0 = H / 2 - 36
+    for i, item in ipairs(page.items) do
+      local y = y0 + (i - 1) * 22
+      if (i - 1) == G.menu_item then
+        canvas.color = colors.yellow
+        canvas.text(W / 2 - 92, y, "> " .. item)
+      else
+        canvas.color = colors.silver
+        canvas.text(W / 2 - 92, y, "  " .. item)
+      end
+    end
+  end
+
+  canvas.color = colors.darkgray
+  canvas.text_center(H - 44, "ARROWS move    SPACE select    ESC back")
+  canvas.text_center(H - 24, "seed " .. G.seed .. "    hi " .. G.hi)
+end
+
+local function draw_interlevel()
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+  canvas.color = colors.white
+  canvas.text_center(H / 2 - 40, "LEVEL " .. G.level)
+  canvas.color = colors.gold
+  canvas.text_center(H / 2, "GET READY")
+
+  local left = math.max(0, C.INTERLEVEL_TIME * 5 - G.ticks)
+  canvas.color = colors.silver
+  canvas.text_center(H / 2 + 40,
+    "starting in " .. math.ceil(C.ticks(left)) .. "s")
+end
+
+-- ---- The player's car ------------------------------------------------
+-- Phase 2 draws the car as a stand-in: a sprite-shaped rectangle in the
+-- player's colour. Phase 3 replaces this with the 9 real car tiles from
+-- graphics/car1.png, which is why the position maths already matches the
+-- original's (the car is drawn at its map position minus the camera).
+local CAR_W, CAR_H = 32, 64
+
+local function draw_player_car(car, sx, sy)
+  if not car then
+    return
+  end
+  local x = car.x - sx
+  local y = car.y - sy
+  -- off-screen is normal while the camera catches up
+  if x + CAR_W < 0 or x > 352 or y + CAR_H < 0 or y > H then
+    return
+  end
+  canvas.color = colors.white
+  canvas.rectangle(x, y, CAR_W, CAR_H, true)
+  canvas.color = colors.red
+  canvas.rectangle(x + 4, y + 6, CAR_W - 8, CAR_H - 24, true)
+  canvas.color = colors.black
+  canvas.rectangle(x + 6, y + 10, CAR_W - 12, 12, true)
+end
+
+-- ---- The scoreboard --------------------------------------------------
+-- The original's right-hand panel (roadfighter.py:279-339) with the
+-- numbers this slice actually has: score, high score, level and the fuel
+-- gauge. Phase 3 adds the speedometer and the minimap.
+local SB_X = 352
+local SB_W = W - 352
+
+local function draw_scoreboard()
+  canvas.color = colors.black
+  canvas.rectangle(SB_X, 0, SB_W, H, true)
+
+  canvas.color = colors.gold
+  canvas.text(SB_X + 12, 14, "SCORE")
+  canvas.color = colors.white
+  canvas.text(SB_X + 12, 32, string.format("%d", G.score))
+
+  canvas.color = colors.gold
+  canvas.text(SB_X + 12, 62, "HI")
+  canvas.color = colors.white
+  canvas.text(SB_X + 12, 80, string.format("%d", G.hi))
+
+  canvas.color = colors.gold
+  canvas.text(SB_X + 12, 112, "LEVEL")
+  canvas.color = colors.white
+  canvas.text(SB_X + 12, 130, string.format("%d", G.level))
+
+  -- fuel: a vertical bar, filled from the bottom, the way the original
+  -- draws it (roadfighter.py:301-309)
+  canvas.color = colors.gold
+  canvas.text(SB_X + 12, 176, "FUEL")
+  local bx, by, bw, bh = SB_X + 12, 196, 24, 112
+  canvas.color = colors.darkgray
+  canvas.rectangle(bx, by, bw, bh, true)
+  local fh = math.floor(bh * G.fuel / C.MAX_FUEL)
+  if fh > 0 then
+    canvas.color = G.fuel > C.MAX_FUEL * 0.25 and colors.green or colors.red
+    canvas.rectangle(bx, by + bh - fh, bw, fh, true)
+  end
+end
+
+local function draw_playing()
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+
+  if not LEVEL then
+    canvas.color = colors.red
+    canvas.text_center(H / 2, "level " .. G.level .. " is not baked yet")
+    return
+  end
+
+  -- The play window: the Python's viewport is 352 px wide, one screen
+  -- tall, with the scoreboard on the right (playing_state.py:98-104).
+  local vp_w, vp_h = 352, H
+
+  -- Camera. The car starts at the bottom of the strip; until it moves the
+  -- camera parks where the original parks it (game.py:709-718).
+  local car = G.car
+  if car then
+    local sx, sy, fy = M.camera(LEVEL, car.x, car.y, car.y_speed, vp_w, vp_h, G.fy)
+    G.cam_x, G.cam_y = sx, sy
+    G.fy = fy
+  end
+  local sx = G.cam_x or 0
+  local sy = G.cam_y or 0
+
+  -- The map draws itself: background, middleground, then whatever the
+  -- callback paints, then foreground - the original's order
+  -- (game.py:731-745). The car goes in the middle so it sits over the
+  -- road and under the roadside scenery.
+  --
+  -- White is the tint that leaves a picture untouched; canvas.image()
+  -- multiplies the canvas colour into the texture, so leaving it at the
+  -- black set above would draw the whole level black on black.
+  canvas.clip(0, 0, vp_w, vp_h)
+  canvas.color = colors.white
+  M.draw(LEVEL, sx, sy, vp_w, vp_h, function()
+    draw_player_car(car, sx, sy)
+  end)
+  canvas.clip()
+
+  draw_scoreboard()
+end
+
+local function draw_gameover()
+  canvas.color = colors.black
+  canvas.rectangle(0, 0, W, H, true)
+  canvas.color = colors.red
+  canvas.text_center(H / 2 - 40, "G A M E   O V E R")
+  canvas.color = colors.white
+  canvas.text_center(H / 2, "SCORE " .. G.score)
+  canvas.color = colors.gray
+  canvas.text_center(H / 2 + 40, "press any key")
+end
+
+local DRAWERS = {
+  [C.PRESENTATION_STATE] = draw_presentation,
+  [C.KONAMI_STATE]       = draw_konami,
+  [C.MENU_STATE]         = draw_menu,
+  [C.INTERLEVEL_STATE]   = draw_interlevel,
+  [C.PLAYING_STATE]      = draw_playing,
+  [C.GAMEOVER_STATE]     = draw_gameover,
+}
+
+-- ---- The frame -------------------------------------------------------
+-- The accumulator: dt arrives at the render rate (60 Hz), the simulation
+-- consumes exact 27 ms slices. The catch-up is capped so a hitch cannot
+-- spiral, and the backlog is dropped when the cap is hit rather than
+-- lagging forever behind real time.
+local STEP = C.STEP
+local MAX_STEPS = 5
+local acc = 0
+
+function update(dt)
+  -- the splash holds the game still until the boot card has been up a
+  -- moment; the engine keeps drawing it, so this is a real pause
+  if not booted then
+    splash_t = splash_t + dt
+    if splash_t >= SPLASH_MIN then
+      booted = true
+    end
+    return
+  end
+
+  if keyboard.pressed(K.GLOBAL_QUIT) then
+    exit()
+  end
+
+  acc = acc + dt
+  local steps = 0
+  while acc >= STEP and steps < MAX_STEPS do
+    if G.state == C.PLAYING_STATE and not ensure_level() then
+      -- no map to drive on: stay put rather than scroll into nothing
+    end
+    -- S.step rolls the input snapshot itself, at the end of the tick.
+    if not S.step(G) then
+      exit()          -- the game asked to quit (menu -> QUIT)
+      return
+    end
+    acc = acc - STEP
+    steps = steps + 1
+  end
+  if steps >= MAX_STEPS then
+    acc = 0           -- a stall: give up on the backlog, do not lag
+  end
+end
+
+function draw()
+  if not booted then
+    splash_card("loading...")
+    return
+  end
+  local paint = DRAWERS[G.state]
+  if paint then
+    paint()
+  end
+end

@@ -1,0 +1,210 @@
+--======================================================================
+--  rf_input.tyro - Road Fighter: key bindings and edge detection
+--======================================================================
+--  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
+--  folder). The Python original keeps a whole `keyboard` bitmask and an
+--  `old_keyboard` copy, then asks `keyboard[k] and not old_keyboard[k]`
+--  wherever it wants a press edge. Tyro already answers that edge with
+--  `keyboard.pressed(k)`, so this module only holds the *bindings* (which
+--  key is "fire" for player 1, and so on) plus the two things the engine
+--  does not offer: a key-name for the options screen, and "any key".
+--======================================================================
+
+local M = {}
+
+-- ---- The default bindings (source/constants.py) ----------------------
+-- DEFAULT_*_KEY in the Python original. Player 1 drives with the arrow
+-- keys and fires with space; player 2 uses W/A/S/D and either shift.
+M.DEFAULTS = {
+  right  = "right", left  = "left",  up  = "up",  down  = "down",  fire  = "space",
+  right2 = "d",     left2 = "a",     up2 = "w",   down2 = "s",     fire2 = "shift",
+}
+
+-- The global keys, unchanged from the original: ESC backs out, RETURN
+-- selects, F12 quits outright.
+M.GLOBAL_ESCAPE = "escape"
+M.GLOBAL_SELECT = "enter"
+M.GLOBAL_QUIT   = "f12"
+
+-- ---- Key names, for the options screen -------------------------------
+-- The Python asks SDL for the key's name and upper-cases it, so the
+-- options list reads "RIGHT : RIGHT". Tyro key names are already close;
+-- these are the ones worth spelling out.
+local DISPLAY = {
+  ["space"] = "SPACE", ["enter"] = "RETURN", ["escape"] = "ESC",
+  ["shift"] = "SHIFT", ["ctrl"] = "CTRL", ["alt"] = "ALT", ["tab"] = "TAB",
+  ["backspace"] = "BACKSPACE", ["delete"] = "DELETE", ["insert"] = "INSERT",
+  ["minus"] = "-", ["equals"] = "=", ["plus"] = "+",
+  ["kp_plus"] = "KP +", ["kp_minus"] = "KP -",
+  ["up"] = "UP", ["down"] = "DOWN", ["left"] = "LEFT", ["right"] = "RIGHT",
+}
+
+-- The key a player actually presses, as it should appear on screen.
+function M.key_name(k)
+  if DISPLAY[k] then return DISPLAY[k] end
+  return string.upper(k)
+end
+
+-- ---- "Press any key" -------------------------------------------------
+-- The presentation cards and the Konami card both skip on any key, the
+-- way the original tests its whole keyboard array. Tyro only answers per
+-- key, so this is the list that counts as "any". It is deliberately the
+-- same set the engine accepts (docs/input.md) minus the mouse-only ones.
+local WATCHED = {
+  "space", "enter", "escape", "tab", "backspace",
+  "up", "down", "left", "right", "shift", "ctrl", "alt",
+  "minus", "equals", "kp_plus", "kp_minus",
+}
+for c = string.byte("a"), string.byte("z") do
+  WATCHED[#WATCHED + 1] = string.char(c)
+end
+for c = string.byte("0"), string.byte("9") do
+  WATCHED[#WATCHED + 1] = string.char(c)
+end
+for i = 1, 12 do
+  WATCHED[#WATCHED + 1] = "f" .. i
+end
+
+-- True on the tick a key goes down, whichever key it is.
+function M.any_pressed()
+  for i = 1, #WATCHED do
+    if keyboard.pressed(WATCHED[i]) then
+      return true
+    end
+  end
+  return false
+end
+
+-- ---- Bindings object -------------------------------------------------
+-- One per player (or one shared table for the menu). Held as a plain
+-- table so the options screen can rebind it in place, exactly like the
+-- Python's self.right_key / self.fire_key fields.
+function M.new_bindings(overrides)
+  local b = {}
+  for k, v in pairs(M.DEFAULTS) do
+    b[k] = v
+  end
+  if overrides then
+    for k, v in pairs(overrides) do
+      b[k] = v
+    end
+  end
+  return b
+end
+
+-- ---- Direction helpers -----------------------------------------------
+-- `input.left_pressed()` already folds the arrow key, WASD, the D-pad and
+-- the left stick into one edge - which is what a two-player cabinet
+-- wants. These wrappers exist so the game code reads the same on a
+-- keyboard and on a pad, and so a rebound key is still honoured.
+--
+-- The `input` table has no held-state direction helpers (only the press
+-- edges above), so `*_down` asks the pad directly: the D-pad button or a
+-- pushed stick axis. Without a pad every call answers false, which is
+-- exactly what the keyboard-only case wants.
+local STICK_DEADZONE = 0.4
+
+local function pad_down(button, axis, sign)
+  if gamepad.down(button) then
+    return true
+  end
+  local v = gamepad.axis(axis)
+  if sign > 0 then
+    return v > STICK_DEADZONE
+  end
+  return v < -STICK_DEADZONE
+end
+
+-- ---- Scripted input (replays and probes) ------------------------------
+-- A replay feeds the recorded keys back in; a probe drives the simulation
+-- with no window open. Both need the same thing: the helpers below, but
+-- answering from a table instead of the engine. M.script(t) installs that
+-- table ({ left=, right=, up=, down=, fire= }) and M.script(nil) hands
+-- control back to the keyboard and pad.
+--
+-- While a script is installed it is the *only* source of input: the
+-- keyboard and pad are not consulted at all, so a replay cannot be nudged
+-- by whatever keys the machine happens to have held down.
+local scripted = nil
+
+-- ---- The previous tick is what makes a press edge ---------------------
+-- The Python keeps a whole `old_keyboard` mask and asks things like
+--     keyboard[right] and not old_keyboard[right]
+-- to tell "already turning right" from "just started". The engine offers
+-- a press edge (keyboard.pressed) but that is the *frame* edge, and the
+-- simulation runs at 37 Hz under a 60 Hz render, so several frames pass
+-- inside one tick - a frame edge is not a tick edge.
+--
+-- So the port snapshots the driving keys once per simulation tick, at the
+-- *end* of M.step() in rf_states, after the state machine has read them.
+-- `prev` therefore holds what was held on the previous tick, which is the
+-- Python's old_keyboard exactly.
+local prev = {}
+
+-- Install the table the helpers read instead of the keyboard. Passing nil
+-- hands control back. The previous-tick snapshot is cleared only when
+-- scripting is *switched on*, so a replay that calls this once at the start
+-- gets clean edges, while a caller that swaps the table every tick (a probe
+-- driving a scripted sequence) keeps its edge history.
+function M.script(t)
+  if t ~= nil and scripted == nil then
+    prev = {}
+  end
+  scripted = t
+end
+
+local function down(name, engine_key, pad_button, axis, sign)
+  if scripted then
+    return scripted[name] == true
+  end
+  return keyboard.down(engine_key) or pad_down(pad_button, axis, sign)
+end
+
+-- A press edge is "held now, not held on the previous tick". Live runs
+-- could use keyboard.pressed(), but routing both paths through the same
+-- snapshot keeps a replay and a live run on identical code.
+local function pressed(name, engine_key, pad_button, axis, sign)
+  return down(name, engine_key, pad_button, axis, sign) and not prev[name]
+end
+
+function M.left_pressed(b)   return pressed("left",  b.left,  "dpad_left",  "leftx", -1) end
+function M.right_pressed(b)  return pressed("right", b.right, "dpad_right", "leftx",  1) end
+function M.up_pressed(b)     return pressed("up",    b.up,    "dpad_up",    "lefty", -1) end
+function M.down_pressed(b)   return pressed("down",  b.down,  "dpad_down",  "lefty",  1) end
+
+function M.left_down(b)      return down("left",  b.left,  "dpad_left",  "leftx", -1) end
+function M.right_down(b)     return down("right", b.right, "dpad_right", "leftx",  1) end
+function M.up_down(b)        return down("up",    b.up,    "dpad_up",    "lefty", -1) end
+function M.down_down(b)      return down("down",  b.down,  "dpad_down",  "lefty",  1) end
+
+-- Fire has no pad button of its own: the original binds it to a key, and
+-- a pad's face button already answers input.fire_pressed() for the edge.
+function M.fire_down(b)
+  if scripted then
+    return scripted.fire == true
+  end
+  return keyboard.down(b.fire) or input.fire_down()
+end
+
+function M.fire_pressed(b)
+  return M.fire_down(b) and not prev.fire
+end
+
+-- Snapshot the driving keys. rf_states calls this at the *end* of a tick,
+-- once the state machine has read them, so `prev` means "the tick before".
+function M.tick(b)
+  b = b or M.DEFAULTS
+  prev = {
+    left  = M.left_down(b) == true,
+    right = M.right_down(b) == true,
+    up    = M.up_down(b) == true,
+    down  = M.down_down(b) == true,
+    fire  = M.fire_down(b) == true,
+  }
+end
+
+function M.left_was_down()  return prev.left  == true end
+function M.right_was_down() return prev.right == true end
+function M.fire_was_down()  return prev.fire  == true end
+
+return M

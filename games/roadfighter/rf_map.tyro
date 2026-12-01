@@ -1,0 +1,182 @@
+--======================================================================
+--  rf_map.tyro - Road Fighter: a level's quads, culled and drawn
+--======================================================================
+--  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
+--  folder). The Python original keeps the level in three "quick tables"
+--  of 256 y-buckets and, every frame, walks the buckets the viewport
+--  touches (source/game.py:402-426, 708-745).
+--
+--  This module does the same thing with the baked tables from
+--  maps/levelN.lua. The bake already flattened the buckets into one
+--  array, so "walk the buckets" becomes one numeric for over a
+--  contiguous slice - no table-of-tables, no per-bucket allocation, and
+--  no culling maths beyond the two indexes the original computes.
+--
+--  The strip is 352 px wide and ~64 000 px tall, and at most 44 quads
+--  are on screen at once (measured over all six levels). So the whole
+--  level costs one loop of ~50 iterations and ~50 blits per frame, each
+--  blit cutting its rectangle out of the level's PNG through the
+--  engine's texture cache (one upload per PNG, not per rectangle).
+--
+--  Draw order is the original's, exactly: background buckets, then
+--  middleground buckets, then whatever the caller draws (cars, tyre
+--  marks), then foreground buckets. temp/rf_verify_bake.py checks that
+--  order quad for quad against the Python.
+--======================================================================
+
+local C = require("rf_const")
+
+local M = {}
+
+-- The original's culling constants, from source/constants.py.
+local QUICK_PARTS    = 256
+local BIGGEST_OBJECT = 384
+
+-- ---- Loading ---------------------------------------------------------
+-- require() the baked module for a level. Returns nil plus a message when
+-- the file is missing, so a half-baked install fails with a readable line
+-- instead of a blank road.
+function M.load(level)
+  local name = "maps.level" .. level
+  local data, err = require(name)
+  if not data then
+    return nil, err or ("cannot load " .. name)
+  end
+  data.level = level
+  return data
+end
+
+-- ---- Culling ---------------------------------------------------------
+-- The original's get_quick_min_max() (game.py:420), kept verbatim
+-- including its clamps, so the port scans exactly the same buckets.
+local function quick_min_max(L, ymin, ymax)
+  local minimum = math.floor((ymin - BIGGEST_OBJECT) / L.part) - 1
+  local maximum = math.floor(ymax / L.part)
+  if minimum < 0 then
+    minimum = 0
+  elseif minimum > QUICK_PARTS - 1 then
+    minimum = QUICK_PARTS - 1
+  end
+  if maximum < 0 then
+    maximum = 0
+  elseif maximum > QUICK_PARTS - 1 then
+    maximum = QUICK_PARTS - 1
+  end
+  return minimum, maximum
+end
+M.quick_min_max = quick_min_max
+
+-- How many quads one layer would draw for a viewport, for probes and for
+-- the acceptance check ("<=50 live quads"). Counts the buckets the
+-- original walks, which is exactly what the draw loop below visits.
+function M.layer_count(L, layer, ymin, ymax)
+  local lay = L[layer]
+  if not lay then
+    return 0
+  end
+  local lo, hi = quick_min_max(L, ymin, ymax)
+  local start = lay.start
+  return math.floor((start[hi + 2] - start[lo + 1]) / 3)
+end
+
+-- Total quads visited for a viewport, across all three layers.
+function M.visible_count(L, ymin, ymax)
+  return M.layer_count(L, "background", ymin, ymax)
+    + M.layer_count(L, "middleground", ymin, ymax)
+    + M.layer_count(L, "foreground", ymin, ymax)
+end
+
+-- ---- Drawing ---------------------------------------------------------
+-- One layer, in the original's order. (sx, sy) is the camera: a quad at
+-- map position (qx, qy) lands on screen at (qx - sx, qy - sy), which is
+-- what the Python's CObject.draw() does with the same two numbers.
+--
+-- Off-screen quads are skipped before the blit rather than clipped: the
+-- scissor is already set to the viewport, so a quad that pokes past the
+-- edge is cut correctly either way, and skipping the ones wholly outside
+-- keeps the queue short.
+local function draw_layer(L, layer, sx, sy, vp_w, vp_h)
+  local lay = L[layer]
+  if not lay or #lay.data == 0 then
+    return
+  end
+  -- canvas.image() multiplies the canvas colour into the texture, so the tint
+  -- must be white or the whole layer comes out tinted - black tiles painting
+  -- black. It is set here rather than once per frame because the caller's
+  -- on_middle callback (the cars) is free to leave any colour behind, and the
+  -- foreground layer is drawn after it.
+  canvas.color = colors.white
+  local lo, hi = quick_min_max(L, sy, sy + vp_h)
+  local start = lay.start
+  local data = lay.data
+  local rects = L.rects
+  local files = L.files
+
+  local i = start[lo + 1]
+  local last = start[hi + 2] - 1
+  local bottom = sy + vp_h
+  while i <= last do
+    local qx = data[i]
+    local qy = data[i + 1]
+    local r = rects[data[i + 2]]
+    local h = r[4]
+    if qy + h > sy and qy < bottom then
+      local dx = qx - sx
+      local dy = qy - sy
+      if dx + r[3] > 0 and dx < vp_w then
+        canvas.image(dx, dy, files[r[5]], r[1], r[2], r[3], r[4], r[6], r[7])
+      end
+    end
+    i = i + 3
+  end
+end
+
+-- Draw a whole level. `on_middle` runs between the middleground and the
+-- foreground, which is where the original draws the cars and the tyre
+-- marks (game.py:731-745): the player's car sits over the road and under
+-- the roadside trees, so the split matters for the picture.
+function M.draw(L, sx, sy, vp_w, vp_h, on_middle)
+  draw_layer(L, "background", sx, sy, vp_w, vp_h)
+  draw_layer(L, "middleground", sx, sy, vp_w, vp_h)
+  if on_middle then
+    on_middle()
+  end
+  draw_layer(L, "foreground", sx, sy, vp_w, vp_h)
+end
+
+-- ---- The camera ------------------------------------------------------
+-- game.py:709-712: the viewport is placed so the focusing car sits a
+-- little below the middle, and the further ahead you look the faster you
+-- go - `fy` is the fraction of the viewport above the car, eased between
+-- 0.66 at a standstill and 0.85 at full speed. `fy` is stateful: it is
+-- smoothed toward its target over three frames, so the camera does not
+-- snap when the speed changes.
+function M.camera(L, focus_x, focus_y, focus_y_speed, vp_w, vp_h, fy)
+  local speed_ratio = 0
+  if C.MAX_SPEED ~= 0 then
+    speed_ratio = -focus_y_speed / C.MAX_SPEED
+  end
+  fy = (2 * fy + (0.66 + (0.85 - 0.66) * speed_ratio)) / 3
+
+  local sx = focus_x - math.floor(vp_w / 2)
+  local sy = math.floor(focus_y - vp_h * fy)
+  if sx + vp_w > L.dx then
+    sx = L.dx - vp_w
+  end
+  if sy + vp_h > L.dy then
+    sy = L.dy - vp_h
+  end
+  if sx < 0 then
+    sx = 0
+  end
+  if sy < 0 then
+    sy = 0
+  end
+  return sx, sy, fy
+end
+
+-- The starting fy of the original (game.py:194): both players begin at
+-- 0.66 and the smoothing above takes it from there.
+M.FY_START = 0.66
+
+return M

@@ -1,0 +1,465 @@
+--======================================================================
+--  rf_states.tyro - Road Fighter: the state machine, with no drawing
+--======================================================================
+--  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
+--  folder). This is the game's brain: the Python original's
+--  RoadFighter.cycle() plus every *_cycle() in source/states/. It is kept
+--  free of drawing so that
+--    * a replay can step the game without painting anything, and
+--    * a headless check can drive the whole state machine and assert the
+--      transitions, which is what temp/probe_states.tyro does.
+--
+--  A "tick" here is one 27 ms simulation step (REDRAWING_PERIOD), exactly
+--  the unit the Python game counts its timers in.
+--======================================================================
+
+local C = require("rf_const")
+local K = require("rf_input")
+
+-- Python's int() on a float truncates toward zero; Lua's math.floor rounds
+-- down. Every place the port converts a computed float back to the fixed
+-- point integers the original uses must truncate, or negative values drift
+-- a whole unit per tick.
+local function trunc(x)
+  if x >= 0 then
+    return math.floor(x)
+  end
+  return math.ceil(x)
+end
+
+local M = {}
+
+-- ---- The menu pages --------------------------------------------------
+-- Page 0 is the original's PLAY SELECT. Page 1 is OPTIONS, kept so the
+-- shape matches; only ONE PLAYER is wired up in this slice.
+M.MENU_PAGES = {
+  [0] = { title = "PLAY SELECT:",
+          items = { "ONE PLAYER", "TWO PLAYERS", "OPTIONS", "QUIT" } },
+  [1] = { title = "OPTIONS:",
+          items = { "PLAYER 1 KEYS", "PLAYER 2 KEYS", "FULL SCREEN", "DEFAULT", "BACK" } },
+}
+
+-- ---- New game state --------------------------------------------------
+-- One table, so a state function can read and write everything without a
+-- pile of upvalues. `state` is the id from C.*_STATE; `ticks` is the
+-- Python's state_timmer (ticks spent in the current state).
+function M.new(seed, hi)
+  return {
+    state = C.PRESENTATION_STATE,
+    ticks = 0,
+    prev = C.PRESENTATION_STATE,
+    seed = seed or 12345,
+    rand = C.new_rng(seed or 12345),
+
+    -- presentation / konami
+    pres_state = 0,
+    pres_t = 0,
+    konami_state = 0,
+    konami_t = 0,
+
+    -- menu
+    menu_state = 0,
+    menu_t = 0,
+    menu_item = 0,
+    menu_page = 0,
+    menu_effect = 1,
+    keys = K.new_bindings(),
+
+    -- match
+    players = 1,
+    game_mode = 0,
+    level = 1,
+    score = 0,
+    hi = hi or 0,
+    fuel = C.MAX_FUEL,
+
+    -- a log of every state change, so a probe (and a replay) can assert
+    -- the exact sequence without reaching into the internals
+    trail = { C.PRESENTATION_STATE },
+  }
+end
+
+-- ---- Presentation ----------------------------------------------------
+-- The original shows a disclaimer card, fades it out, shows a second
+-- card, fades that too, then hands over to the Konami logo.
+-- 0 = card 1 up, 1 = fading out, 2 = card 2 up, 3 = fading out.
+local function step_presentation(G)
+  if G.ticks == 0 then
+    G.pres_state = 0
+    G.pres_t = 0
+  end
+  if G.pres_state == 0 then
+    G.pres_t = G.pres_t + 1
+  elseif G.pres_state == 1 then
+    G.pres_t = G.pres_t - 1
+  elseif G.pres_state == 2 then
+    G.pres_t = G.pres_t + 1
+  else
+    G.pres_t = G.pres_t - 1
+  end
+
+  -- the first 5 ticks are ignored, so a key still held from the previous
+  -- state cannot skip the card instantly (the original's state_timmer >= 5)
+  local key_pressed = G.ticks >= 5 and K.any_pressed()
+
+  if G.pres_state == 0 and (G.ticks >= C.PRESENTATION_HOLD_1 or key_pressed) then
+    G.pres_state = 1
+    if G.pres_t > C.PRESENTATION_FADE_TIME then
+      G.pres_t = C.PRESENTATION_FADE_TIME
+    end
+  end
+  if G.pres_state == 2 and (G.ticks >= C.PRESENTATION_HOLD_2 or key_pressed) then
+    G.pres_state = 3
+    if G.pres_t > C.PRESENTATION_FADE_TIME then
+      G.pres_t = C.PRESENTATION_FADE_TIME
+    end
+  end
+  if G.pres_state == 1 and G.pres_t <= 0 then
+    G.pres_state = 2
+  end
+  if G.pres_state == 3 and G.pres_t <= 0 then
+    return C.KONAMI_STATE
+  end
+  return C.PRESENTATION_STATE
+end
+
+-- ---- Konami logo -----------------------------------------------------
+-- Fade in, hold, fade out. Any of fire/enter/escape skips it, and it
+-- gives up on its own after PRESENTATION_HOLD_1 ticks.
+local function step_konami(G)
+  if G.ticks == 0 then
+    G.konami_state = 0
+    G.konami_t = 0
+  end
+  if G.konami_state == 0 then
+    G.konami_t = G.konami_t + 1
+  else
+    G.konami_t = G.konami_t - 1
+  end
+
+  local skip = G.ticks >= 5 and (
+    K.fire_pressed(G.keys or K.DEFAULTS) or
+    keyboard.pressed(K.GLOBAL_SELECT) or
+    keyboard.pressed(K.GLOBAL_ESCAPE))
+
+  if G.konami_state == 0 and (G.ticks >= C.PRESENTATION_HOLD_1 or skip) then
+    G.konami_state = 1
+    if G.konami_t > C.KONAMI_FADE_TIME then
+      G.konami_t = C.KONAMI_FADE_TIME
+    end
+  end
+  if G.konami_state == 1 and G.konami_t <= 0 then
+    return C.MENU_STATE
+  end
+  return C.KONAMI_STATE
+end
+
+-- ---- Menu ------------------------------------------------------------
+-- menu_state: 0 fade the title in, 1 slide the options in, 2 interactive.
+local function step_menu(G)
+  if G.ticks == 0 then
+    G.menu_state = 0
+    G.menu_t = 0
+    G.menu_item = 0
+    G.menu_page = 0
+    -- the original picks one of three title effects at random; taking it
+    -- from the seeded stream keeps that reproducible
+    G.menu_effect = G.rand(1, 3)
+  end
+
+  local page = M.MENU_PAGES[G.menu_page]
+
+  if G.menu_state == 0 then
+    G.menu_t = G.menu_t + 1
+    if G.menu_t >= C.EFFECT_LENGTH then
+      G.menu_state = 1
+      G.menu_t = 0
+    end
+  elseif G.menu_state == 1 then
+    G.menu_t = G.menu_t + 1
+    if G.menu_t >= C.TEXT_EFFECT_LENGTH then
+      G.menu_state = 2
+      G.menu_t = 0
+      G.menu_item = 0
+    end
+  elseif G.menu_state == 2 then
+    if K.down_pressed(G.keys or K.DEFAULTS) then
+      G.menu_item = G.menu_item + 1
+    elseif K.up_pressed(G.keys or K.DEFAULTS) then
+      G.menu_item = G.menu_item - 1
+    end
+    G.menu_item = math.max(0, math.min(#page.items - 1, G.menu_item))
+
+    if K.fire_pressed(G.keys or K.DEFAULTS) or keyboard.pressed(K.GLOBAL_SELECT) then
+      -- Page 0 / item 0 is ONE PLAYER: start the match.
+      if G.menu_page == 0 and G.menu_item == 0 then
+        G.players = 1
+        G.game_mode = 0
+        G.level = 1
+        return C.INTERLEVEL_STATE
+      elseif G.menu_page == 0 and G.menu_item == 3 then
+        return C.QUIT_STATE
+      elseif G.menu_page == 1 and G.menu_item == 4 then
+        G.menu_page = 0
+        G.menu_state = 1
+        G.menu_t = 0
+      end
+    end
+  end
+
+  return C.MENU_STATE
+end
+
+-- ---- Interlevel ------------------------------------------------------
+-- The "LEVEL n / GET READY" card. The full original has four sub-states
+-- (scorecard, key-to-skip window, fade, route map); the slice keeps the
+-- card itself. A new game starts at level 1, and the Python's
+-- interlevel_cycle() jumps straight to sub-state 3 for level 1, which
+-- holds for INTERLEVEL_TIME * 5 ticks - so that is the card's length here.
+local function step_interlevel(G)
+  if G.ticks == 0 then
+    G.fuel = C.MAX_FUEL
+  end
+  if G.ticks >= C.INTERLEVEL_TIME * 5 then
+    return C.PLAYING_STATE
+  end
+  return C.INTERLEVEL_STATE
+end
+
+-- ---- Playing ---------------------------------------------------------
+-- The vertical slice drives one car and scrolls the map under it. The
+-- physics is the original's, in its own units: a tick advances the car by
+-- y_speed / 256 pixels, and y_speed is an integer holding speed << 8
+-- (source/object.py:84-100, player_car_object.py:118-149).
+--
+-- Only state 1 ("driving") is here - no collisions, no goal, no
+-- explosion. Those are Phase 3+; what matters now is that the scroll
+-- runs at the same rate the Python's does, so the level plays at the
+-- right speed.
+local function step_playing(G)
+  if G.ticks == 0 then
+    G.fuel = C.MAX_FUEL
+    -- The original drops the player at (dx/2 - 30, dy - 128) and lets the
+    -- camera settle around it (game.py:192-196).
+    G.car = G.car or {
+      x = 0, y = 0,           -- filled in by roadfighter.tyro once the map is known
+      x_speed = 0,
+      y_speed = 0,
+      x_precision = 0,
+      y_precision = 0,
+      state = 1,
+      goal_reached = false,
+    }
+    G.fy = 0.66
+  end
+
+  local car = G.car
+  if not car then
+    return C.PLAYING_STATE
+  end
+
+  -- fuel drains every tick; the car code feeds FUEL_RECHARGE back when it
+  -- passes a fuel station
+  G.fuel = math.max(0, G.fuel - 1)
+
+  local speed_ratio = -car.y_speed / C.MAX_SPEED
+  local keys = G.keys or K.DEFAULTS
+
+  -- score for distance covered, exactly as the original counts it
+  if car.y > -32 then
+    G.score = G.score + ((-car.y_speed) >> 10)
+
+    if G.fuel > 0 then
+      if K.fire_down(keys) then
+        -- Acceleration tapers off near top speed. int() truncates toward
+        -- zero and the product is negative, so this is trunc, not floor:
+        -- floor would round -47.5 to -48 and accelerate half a unit too
+        -- fast every tick, which visibly outruns the original.
+        car.y_speed = car.y_speed +
+          trunc((1.0 - speed_ratio) * C.MAX_ACCEL_RATE)
+      else
+        car.y_speed = car.y_speed + C.BRAKE_RATE
+      end
+    else
+      car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
+    end
+
+    -- Steering authority grows with speed: almost none at a crawl, then a
+    -- jump to 0.2 of MAX_HSPEED and a slow climb to 1.0.
+    if speed_ratio < 0.1 then
+      speed_ratio = speed_ratio * 2
+    else
+      speed_ratio = (((speed_ratio - 0.1) / 0.9) * 0.8) + 0.2
+    end
+
+    local left = K.left_down(keys)
+    local right = K.right_down(keys)
+    local old_left = K.left_was_down()
+    local old_right = K.right_was_down()
+    if left then
+      if (not right) or (not old_left) or (car.x_speed < 0 and not old_right) then
+        car.x_speed = -trunc(C.MAX_HSPEED * speed_ratio)
+      end
+    end
+    if right then
+      if (not left) or (not old_right) or (car.x_speed > 0 and not old_left) then
+        car.x_speed = trunc(C.MAX_HSPEED * speed_ratio)
+      end
+    end
+    if not right and not left then
+      car.x_speed = 0
+    end
+  else
+    car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
+  end
+
+  -- Clamp the speed: the original never lets it past MAX_SPEED forward,
+  -- and braking must not run it backwards.
+  if car.y_speed > 0 then
+    car.y_speed = 0
+  elseif car.y_speed < -C.MAX_SPEED then
+    car.y_speed = -C.MAX_SPEED
+  end
+
+  -- 8.8 fixed point: accumulate the fractional part and carry whole
+  -- pixels, which is the original's own loop (object.py:85-99).
+  car.y_precision = car.y_precision + car.y_speed
+  while car.y_precision > C.FP do
+    car.y = car.y + 1
+    car.y_precision = car.y_precision - C.FP
+  end
+  while car.y_precision < -C.FP do
+    car.y = car.y - 1
+    car.y_precision = car.y_precision + C.FP
+  end
+
+  car.x_precision = car.x_precision + car.x_speed
+  while car.x_precision > C.FP do
+    car.x = car.x + 1
+    car.x_precision = car.x_precision - C.FP
+  end
+  while car.x_precision < -C.FP do
+    car.x = car.x - 1
+    car.x_precision = car.x_precision + C.FP
+  end
+
+  -- The finish line: the original stops the car a little short of the top
+  -- of the strip (player_car_object.py:328-329).
+  if car.y < -33 then
+    car.y = -33
+  end
+
+  -- Keep the car on the strip. The original has no such clamp: it stops the
+  -- car with a solid-tile collision test against the roadside scenery
+  -- (player_car_object.py:438-467), which is Phase 3 work here. Until that
+  -- lands, the strip edge is the stand-in wall. G.road_width is the loaded
+  -- map's width; the constant is the fallback so this module stays pure and
+  -- can be stepped headlessly, without a map.
+  local road_w = G.road_width or C.ROAD_WIDTH
+  if car.x < 0 then
+    car.x = 0
+  elseif car.x > road_w - 32 then
+    car.x = road_w - 32
+  end
+
+  if G.fuel <= 0 and G.ticks > C.DEFAULT_START_DELAY then
+    return C.GAMEOVER_STATE
+  end
+  if keyboard.pressed(K.GLOBAL_ESCAPE) then
+    return C.GAMEOVER_STATE
+  end
+  return C.PLAYING_STATE
+end
+
+-- ---- Game over -------------------------------------------------------
+local function step_gameover(G)
+  if G.ticks == 0 then
+    if G.score > G.hi then
+      G.hi = G.score
+    end
+  end
+  if G.ticks >= C.GAMEOVER_TIME * 4 or (G.ticks >= 5 and K.any_pressed()) then
+    return C.MENU_STATE
+  end
+  return C.GAMEOVER_STATE
+end
+
+-- ---- The stepper table ----------------------------------------------
+local STEPPERS = {
+  [C.PRESENTATION_STATE] = step_presentation,
+  [C.KONAMI_STATE]       = step_konami,
+  [C.MENU_STATE]         = step_menu,
+  [C.INTERLEVEL_STATE]   = step_interlevel,
+  [C.PLAYING_STATE]      = step_playing,
+  [C.GAMEOVER_STATE]     = step_gameover,
+}
+
+-- ---- One simulation tick --------------------------------------------
+-- Runs the current state's stepper and advances the state, restarting
+-- `ticks` whenever the state changes - exactly the Python cycle():
+--     if self.state != old_state: self.state_timmer = 0
+--     else:                       self.state_timmer += 1
+-- Returns false once the game asked to quit, so the caller can exit.
+function M.step(G)
+  if G.state == C.QUIT_STATE then
+    return false
+  end
+
+  local stepper = STEPPERS[G.state]
+  local next_state = G.state
+  if stepper then
+    next_state = stepper(G)
+  end
+
+  if next_state ~= G.state then
+    G.prev = G.state
+    G.state = next_state
+    G.ticks = 0
+    G.trail[#G.trail + 1] = G.state
+  else
+    G.ticks = G.ticks + 1
+  end
+
+  -- Roll the input snapshot *after* the stepper read it, so "was down"
+  -- means "was down on the previous tick" (the Python's old_keyboard,
+  -- roadfighter.py:223). Doing it before the step would make was_down and
+  -- down identical, and the steering's "just started turning" test would
+  -- never fire.
+  K.tick(G.keys)
+
+  return G.state ~= C.QUIT_STATE
+end
+
+-- ---- Naming, for the HUD and the probes -----------------------------
+M.NAMES = {
+  [C.QUIT_STATE]         = "quit",
+  [C.KONAMI_STATE]       = "konami",
+  [C.MENU_STATE]         = "menu",
+  [C.DEMO_STATE]         = "demo",
+  [C.PLAYING_STATE]      = "playing",
+  [C.INTERLEVEL_STATE]   = "interlevel",
+  [C.GAMEOVER_STATE]     = "gameover",
+  [C.PRESENTATION_STATE] = "presentation",
+}
+
+function M.name(state)
+  return M.NAMES[state] or ("?" .. tostring(state))
+end
+
+-- ---- Names, the other way round -------------------------------------
+-- M.ID["menu"] answers C.MENU_STATE, so the command line can name a state
+-- ("state menu") instead of numbering it. M.ID_LIST is the same set in
+-- menu order, for the error message a typo deserves.
+M.ID = {}
+M.ID_LIST = {
+  "presentation", "konami", "menu", "interlevel", "playing", "gameover",
+}
+for _, key in ipairs(M.ID_LIST) do
+  for id, n in pairs(M.NAMES) do
+    if n == key then
+      M.ID[key] = id
+    end
+  end
+end
+
+return M
