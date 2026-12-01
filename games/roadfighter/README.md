@@ -87,6 +87,5 @@ the original's own `CPlayerCarObject` over a 300-tick scripted run
 (`temp/probe_drive*.py`), and its seven-state machine against
 `temp/probe_carstates.tyro`.
 
-What is still a placeholder: the scoreboard font (the original ships its own
-16 px TTF; the built-in font is used instead), and the engine audio, which has
-no pitch-to-speed yet.
+What is still a placeholder: the scoreboard font — the original ships its own
+16 px TTF and the built-in font is used instead.

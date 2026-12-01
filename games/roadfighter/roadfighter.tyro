@@ -439,6 +439,48 @@ local function draw_gameover()
   canvas.text_center(H / 2 + 40, "press any key")
 end
 
+-- ---- Engine audio ----------------------------------------------------
+-- The original resamples its engine sample as the car speeds up
+-- (player_car_object.py:334-357, sound.py:EngineSoundPlayer.update_pitch).
+-- Tyro synthesises an "Engine" waveform instead of resampling a file, so
+-- the same two-semitone sweep is applied to a frequency, and the loop is
+-- started once and retuned in place - a gapless drone rather than a
+-- retrigger every frame.
+--
+-- rf_states does the arithmetic (car.engine_pitch / car.engine_on); this
+-- only talks to the audio device, so the simulation stays headless.
+local ENGINE_VOLUME = 0.22
+local engine_on = false
+local engine_pitch = 0
+
+local function update_engine_audio()
+  local car = G.car
+  if not car or G.state ~= C.PLAYING_STATE then
+    if engine_on then
+      engine_on = false
+      sound.loopStop()
+    end
+    return
+  end
+
+  if car.engine_on then
+    local f = car.engine_pitch or C.ENGINE_BASE_HZ
+    if not engine_on then
+      engine_on = true
+      engine_pitch = f
+      sound.loopPlay("Engine", f, ENGINE_VOLUME)
+    elseif math.abs(f - engine_pitch) >= 0.5 then
+      -- only retune when the pitch has actually moved, so the mixer is not
+      -- nudged on every render frame
+      engine_pitch = f
+      sound.loopPitch(f)
+    end
+  elseif engine_on then
+    engine_on = false
+    sound.loopStop()
+  end
+end
+
 local DRAWERS = {
   [C.PRESENTATION_STATE] = draw_presentation,
   [C.KONAMI_STATE]       = draw_konami,
@@ -489,6 +531,8 @@ function update(dt)
   if steps >= MAX_STEPS then
     acc = 0           -- a stall: give up on the backlog, do not lag
   end
+
+  update_engine_audio()
 end
 
 function draw()

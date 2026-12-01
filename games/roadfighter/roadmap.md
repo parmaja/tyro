@@ -683,15 +683,21 @@ holds.
       original's `_TYRE_COORDS_TABLE` interpolation on **all 360 angles**
       (`temp/probe_tyrecoords_diff.py`), and marks go down *before* the
       position advance, as the original does.
-- [ ] Engine audio pitch tied to speed via `sound.loopPitch`
+- [x] Engine audio pitch tied to speed via `sound.loopPitch` — `rf_states`
+      computes `car.engine_pitch` from the original's ±1-semitone factor
+      (`sound.py:EngineSoundPlayer.update_pitch`), applied to the ~50 Hz
+      fundamental of `sound/car_running.wav`. `roadfighter.tyro` starts the
+      loop once and retunes it in place, so the drone is gapless. Checked
+      against a Python recomputation on 23 ratios including both clamps:
+      **0 mismatches** (`temp/probe_enginepitch_diff.py`).
 - [x] **One seeded `rng(seed)` instance threaded through the game** — required
       by the replay decision (§9 #4). Never call the global `rand()`; otherwise
       a replay cannot reproduce.
 - [x] Scripted input (`rf_input.script`) so a replay and a headless probe drive
       the simulation through exactly the same code path as a live keyboard.
 - **Accept:** car accelerates, steers, brakes and runs dry ✅; all seven states,
-      sprites, scoreboard and tyre marks render. Audio pitch is the one
-      remaining item.
+      sprites, scoreboard, tyre marks and the speed-tied engine drone all
+      render. Phase 3 is complete.
 
 > Two fidelity traps found by the tick-for-tick diff, both now fixed:
 > Python's `int()` **truncates toward zero** while Lua's `math.floor` rounds

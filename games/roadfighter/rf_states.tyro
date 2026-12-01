@@ -519,6 +519,29 @@ local function step_car(G, car, keys)
     car.blinking_time = car.blinking_time - 1
   end
 
+  -- Engine audio, as a value the game layer acts on
+  -- (player_car_object.py:334-357). The original resamples its engine sample
+  -- by a factor that runs from -1 semitone to +1 semitone across the speed
+  -- range; Tyro synthesises an Engine waveform instead, so the same factor is
+  -- applied to a base frequency of the original's sample (~50 Hz).
+  --
+  -- The original only touches the pitch every 8th frame, so this only moves
+  -- on those ticks; the game compares it with what is already playing.
+  car.sound_timmer = (car.sound_timmer or 0) + 1
+  local want_engine = car.state ~= C.CAR_STATE_EXPLODING
+                      and car.y > 0
+                      and G.fuel > 0
+  if want_engine then
+    local ratio = -car.y_speed / C.MAX_SPEED
+    if ratio < 0 then ratio = 0 end
+    if ratio > 1 then ratio = 1 end
+    if (car.sound_timmer & 0x07) == 0 then
+      local factor = C.ENGINE_PITCH_MIN + (C.ENGINE_PITCH_MAX - C.ENGINE_PITCH_MIN) * ratio
+      car.engine_pitch = C.ENGINE_BASE_HZ * factor
+    end
+  end
+  car.engine_on = want_engine
+
   -- Speed clamps, then the 8.8 fixed point carry (player_car_object.py:318-326,
   -- object.py:84-100).
   if car.y_speed > -C.MIN_SPEED then
