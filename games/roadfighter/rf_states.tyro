@@ -29,6 +29,12 @@ end
 
 local M = {}
 
+-- Tyre marks are a ring buffer of line segments in map space. The original
+-- paints them into one dx*dy surface (22 million pixels for level 1); a
+-- ring buffer keeps the memory flat and lets the renderer cull by y, which
+-- the Python gets for free from the surface blit.
+local MARK_MAX = 512
+
 -- ---- The menu pages --------------------------------------------------
 -- Page 0 is the original's PLAY SELECT. Page 1 is OPTIONS, kept so the
 -- shape matches; only ONE PLAYER is wired up in this slice.
@@ -76,7 +82,37 @@ function M.new(seed, hi)
     -- a log of every state change, so a probe (and a replay) can assert
     -- the exact sequence without reaching into the internals
     trail = { C.PRESENTATION_STATE },
+
+    -- tyre marks: a ring buffer of line segments in map space, plus the
+    -- write cursor. Off by default; roadfighter.tyro turns it on, because
+    -- a headless probe has no reason to accumulate them.
+    tyre_marks = nil,
   }
+end
+
+-- Switch tyre marks on or off. The original gates them on
+-- game_remake_extras, which the game turns on (roadfighter.py:86).
+function M.set_tyre_marks(G, on)
+  G.tyre_marks = on and { n = 0, count = 0 } or nil
+end
+
+-- The marks, for the renderer: a count and the ring itself. Slot i holds a
+-- live mark for i = 1..count; the ring never shrinks, so a mark that has
+-- scrolled off the map is simply overwritten once 512 newer ones exist.
+function M.tyre_mark_count(G)
+  local t = G.tyre_marks
+  if not t then
+    return 0
+  end
+  return t.count
+end
+
+function M.tyre_mark(G, i)
+  local t = G.tyre_marks
+  if not t then
+    return nil
+  end
+  return t[i]
 end
 
 -- ---- Presentation ----------------------------------------------------
@@ -226,103 +262,284 @@ local function step_interlevel(G)
   return C.INTERLEVEL_STATE
 end
 
--- ---- Playing ---------------------------------------------------------
--- The vertical slice drives one car and scrolls the map under it. The
--- physics is the original's, in its own units: a tick advances the car by
--- y_speed / 256 pixels, and y_speed is an integer holding speed << 8
--- (source/object.py:84-100, player_car_object.py:118-149).
+-- Where the car is about to be, without moving it
+-- (object.py:108-128). Used for the tyre marks, which trail behind.
+local function compute_next(car)
+  local nx, ny = car.x, car.y
+  local tx = car.x_precision + car.x_speed
+  while tx > C.FP do
+    nx = nx + 1
+    tx = tx - C.FP
+  end
+  while tx < -C.FP do
+    nx = nx - 1
+    tx = tx + C.FP
+  end
+  local ty = car.y_precision + car.y_speed
+  while ty > C.FP do
+    ny = ny + 1
+    ty = ty - C.FP
+  end
+  while ty < -C.FP do
+    ny = ny - 1
+    ty = ty + C.FP
+  end
+  return nx, ny
+end
+
+-- Tyre marks are a ring buffer of line segments in map space, written by
+-- add_tyre_mark below. `n` is the slot just written; `count` says how many
+-- slots hold a live mark, so the reader knows where the oldest one is.
+local function add_tyre_mark(G, x, y, x2, y2)
+  if y == y2 then
+    return                          -- the original skips horizontal marks
+  end
+  local marks = G.tyre_marks
+  local n = marks.n + 1
+  if n > MARK_MAX then
+    n = 1
+  end
+  marks.n = n
+  if marks.count < MARK_MAX then
+    marks.count = marks.count + 1
+  end
+  local m = marks[n]
+  if not m then
+    m = {}
+    marks[n] = m
+  end
+  m.x, m.y, m.x2, m.y2 = x, y, x2, y2
+end
+
+-- ---- The player car's machine ----------------------------------------
+-- The original's CPlayerCarObject.cycle() (player_car_object.py:98-332), a
+-- seven-state machine that runs inside PLAYING_STATE:
 --
--- Only state 1 ("driving") is here - no collisions, no goal, no
--- explosion. Those are Phase 3+; what matters now is that the scroll
--- runs at the same rate the Python's does, so the level plays at the
--- right speed.
-local function step_playing(G)
-  if G.ticks == 0 then
-    G.fuel = C.MAX_FUEL
-    -- The original drops the player at (dx/2 - 30, dy - 128) and lets the
-    -- camera settle around it (game.py:192-196).
-    G.car = G.car or {
-      x = 0, y = 0,           -- filled in by roadfighter.tyro once the map is known
-      x_speed = 0,
-      y_speed = 0,
-      x_precision = 0,
-      y_precision = 0,
-      state = 1,
-      goal_reached = false,
-    }
-    G.fy = 0.66
-  end
+--   0 waiting      frozen at the start delay, then straight to driving
+--   1 driving      the normal case: accelerate, brake, steer
+--   2/3 bounce     knocked right/left for 10 ticks, then back to driving
+--   4 exploding    75 ticks of wreck, then recentre and blink
+--   5/6 spin       spun by a side collision; steer out of it or wait
+--
+-- Everything here is the original's arithmetic in the original's units.
+-- The caller supplies the car table (it needs the map's width, which the
+-- simulation deliberately does not know about).
 
-  local car = G.car
-  if not car then
-    return C.PLAYING_STATE
-  end
+-- The tyres' contact points for each of the 8 car angles, as offsets from
+-- the car's top-left corner (player_car_object.py:45-54). Two points per
+-- angle: the left tyre and the right tyre.
+local TYRE_COORDS = {
+  { 6, 7, 21, 7 },     -- 0   straight
+  { 16, 3, 27, 12 },   -- 45
+  { 23, 8, 23, 22 },   -- 90
+  { 27, 16, 16, 25 },  -- 135
+  { 21, 25, 6, 25 },   -- 180 upside down
+  { 5, 25, 16, 16 },   -- 225
+  { 8, 22, 8, 8 },     -- 270
+  { 5, 12, 16, 3 },    -- 315
+}
 
-  -- fuel drains every tick; the car code feeds FUEL_RECHARGE back when it
-  -- passes a fuel station
-  G.fuel = math.max(0, G.fuel - 1)
+-- The tyres' positions at a given angle, interpolated between the two
+-- neighbouring table entries exactly as the original does
+-- (player_car_object.py:416-436). Exported as M.tyre_coordinates so a probe
+-- can check it against the Python's own function.
+local function tyre_coordinates(angle)
+  angle = angle % 360
+  local tmp = angle * 8 / 360.0
+  local tile = math.floor(tmp)
+  local fraction = tmp - tile
+  local tile2 = (tile + 1) % 8
+  local a, b = TYRE_COORDS[tile + 1], TYRE_COORDS[tile2 + 1]
+  local inv = 1.0 - fraction
+  return trunc(b[1] * fraction + a[1] * inv),
+         trunc(b[2] * fraction + a[2] * inv),
+         trunc(b[3] * fraction + a[3] * inv),
+         trunc(b[4] * fraction + a[4] * inv)
+end
+M.tyre_coordinates = tyre_coordinates
 
+-- The car's frame, from its rotation (player_car_object.py:409-414). The
+-- sheet has 8 angle frames and 1 explosion frame, and EXPLOSION_TILES = 1
+-- keeps the angles off the last one.
+local function car_tile(car, angle)
+  angle = angle % 360
+  return math.floor(angle * (8 - 1) / 360)
+end
+
+local function step_car(G, car, keys)
   local speed_ratio = -car.y_speed / C.MAX_SPEED
-  local keys = G.keys or K.DEFAULTS
 
-  -- score for distance covered, exactly as the original counts it
-  if car.y > -32 then
-    G.score = G.score + ((-car.y_speed) >> 10)
-
-    if G.fuel > 0 then
-      if K.fire_down(keys) then
-        -- Acceleration tapers off near top speed. int() truncates toward
-        -- zero and the product is negative, so this is trunc, not floor:
-        -- floor would round -47.5 to -48 and accelerate half a unit too
-        -- fast every tick, which visibly outruns the original.
-        car.y_speed = car.y_speed +
-          trunc((1.0 - speed_ratio) * C.MAX_ACCEL_RATE)
+  -- A collision from the previous tick decides the spin direction: away
+  -- from whatever hit it (player_car_object.py:104-108).
+  if car.last_collision_side then
+    if car.state ~= C.CAR_STATE_EXPLODING then
+      if car.last_collision_side == "left" then
+        car.state = C.CAR_STATE_SPIN_R
       else
-        car.y_speed = car.y_speed + C.BRAKE_RATE
+        car.state = C.CAR_STATE_SPIN_L
+      end
+      car.state_timmer = 0
+    end
+    car.last_collision_side = nil
+  end
+
+  if car.state == C.CAR_STATE_WAITING then
+    car.rotating_angle = 0
+    car.x_speed = 0
+    car.y_speed = 0
+    car.state_timmer = car.state_timmer - 1
+    if car.state_timmer <= 0 then
+      car.state = C.CAR_STATE_DRIVING
+    end
+
+  elseif car.state == C.CAR_STATE_DRIVING then
+    car.rotating_angle = 0
+    car.tile = 0
+    if car.y > -32 then
+      G.score = G.score + ((-car.y_speed) >> 10)
+      if car.goal_reached and car.y_speed < C.ENEMY_SPEED then
+        car.y_speed = car.y_speed + C.MAX_ACCEL_RATE
+      elseif G.fuel > 0 then
+        if K.fire_down(keys) then
+          -- int() truncates toward zero; the product is negative, so this
+          -- is trunc, not floor (see the trunc() note at the top).
+          car.y_speed = car.y_speed + trunc((1.0 - speed_ratio) * C.MAX_ACCEL_RATE)
+        else
+          car.y_speed = car.y_speed + C.BRAKE_RATE
+        end
+      else
+        car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
+      end
+
+      -- Steering authority grows with speed: almost none at a crawl, then
+      -- a jump to 0.2 of MAX_HSPEED and a slow climb to 1.0.
+      if speed_ratio < 0.1 then
+        speed_ratio = speed_ratio * 2
+      else
+        speed_ratio = (((speed_ratio - 0.1) / 0.9) * 0.8) + 0.2
+      end
+
+      local left = K.left_down(keys)
+      local right = K.right_down(keys)
+      local old_left = K.left_was_down()
+      local old_right = K.right_was_down()
+      if left then
+        if (not right) or (not old_left) or (car.x_speed < 0 and not old_right) then
+          car.x_speed = -trunc(C.MAX_HSPEED * speed_ratio)
+        end
+      end
+      if right then
+        if (not left) or (not old_right) or (car.x_speed > 0 and not old_left) then
+          car.x_speed = trunc(C.MAX_HSPEED * speed_ratio)
+        end
+      end
+      if not right and not left then
+        car.x_speed = 0
       end
     else
       car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
     end
 
-    -- Steering authority grows with speed: almost none at a crawl, then a
-    -- jump to 0.2 of MAX_HSPEED and a slow climb to 1.0.
-    if speed_ratio < 0.1 then
-      speed_ratio = speed_ratio * 2
+  elseif car.state == C.CAR_STATE_BOUNCE_R or car.state == C.CAR_STATE_BOUNCE_L then
+    local right = car.state == C.CAR_STATE_BOUNCE_R
+    car.rotating_angle = 0
+    car.tile = 0
+    if car.y > 0 then
+      G.score = G.score + ((-car.y_speed) >> 10)
+      if G.fuel > 0 then
+        if K.fire_down(keys) then
+          car.y_speed = car.y_speed + trunc((1.0 - speed_ratio) * C.MAX_ACCEL_RATE)
+        else
+          car.y_speed = car.y_speed + C.BRAKE_RATE
+        end
+      else
+        car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
+      end
     else
-      speed_ratio = (((speed_ratio - 0.1) / 0.9) * 0.8) + 0.2
+      car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
+    end
+    car.x_speed = right and C.BOUNCE_HSPEED or -C.BOUNCE_HSPEED
+    car.state_timmer = car.state_timmer + 1
+    if car.state_timmer >= C.BOUNCE_TICKS then
+      car.state = C.CAR_STATE_DRIVING
     end
 
-    local left = K.left_down(keys)
-    local right = K.right_down(keys)
-    local old_left = K.left_was_down()
-    local old_right = K.right_was_down()
-    if left then
-      if (not right) or (not old_left) or (car.x_speed < 0 and not old_right) then
-        car.x_speed = -trunc(C.MAX_HSPEED * speed_ratio)
+  elseif car.state == C.CAR_STATE_EXPLODING then
+    car.rotating_angle = 0
+    car.next_bonus = 300
+    car.x_speed = 0
+    car.y_speed = 0
+    car.state_timmer = car.state_timmer + 1
+    car.tile = 8                      -- the wreck frame
+    if car.state_timmer >= C.EXPLOSION_TICKS then
+      car.blinking_time = C.BLINK_TICKS
+      car.tile = 0
+      car.state = C.CAR_STATE_DRIVING
+      car.recenter = true             -- roadfighter.tyro does the recentring
+    end
+
+  elseif car.state == C.CAR_STATE_SPIN_R or car.state == C.CAR_STATE_SPIN_L then
+    local right = car.state == C.CAR_STATE_SPIN_R
+    car.x_speed = right and C.MAX_HSPEED or -C.MAX_HSPEED
+    if car.state_timmer < C.SPIN_TICKS then
+      -- steering into the spin cancels it immediately
+      local key = right and K.right_down(keys) or K.left_down(keys)
+      local was = right and K.right_was_down() or K.left_was_down()
+      if key and not was then
+        car.state = C.CAR_STATE_DRIVING
+      end
+      car.rotating_angle = right and -45 or 45
+    else
+      if (-car.y_speed) <= 0.75 * C.MAX_SPEED then
+        car.state = C.CAR_STATE_DRIVING
+      else
+        if right then
+          car.rotating_angle = car.rotating_angle - 10
+        else
+          car.rotating_angle = car.rotating_angle + 10
+        end
       end
     end
-    if right then
-      if (not left) or (not old_right) or (car.x_speed > 0 and not old_left) then
-        car.x_speed = trunc(C.MAX_HSPEED * speed_ratio)
-      end
-    end
-    if not right and not left then
-      car.x_speed = 0
-    end
-  else
-    car.y_speed = car.y_speed + C.BRAKE_RATE_NO_FUEL
+    car.tile = car_tile(car, car.rotating_angle)
+    car.state_timmer = car.state_timmer + 1
   end
 
-  -- Clamp the speed: the original never lets it past MAX_SPEED forward,
-  -- and braking must not run it backwards.
-  if car.y_speed > 0 then
-    car.y_speed = 0
-  elseif car.y_speed < -C.MAX_SPEED then
+  -- Fuel: drains only while actually driving, and the original freezes it
+  -- at 1 on the last stretch so the car can finish (player_car_object.py:244-250).
+  if car.state ~= C.CAR_STATE_EXPLODING and car.state ~= C.CAR_STATE_WAITING then
+    if car.goal_reached and G.fuel <= 0 then
+      G.fuel = 1
+    end
+    if G.fuel > 0 and not car.goal_reached then
+      G.fuel = math.max(0, G.fuel - 1)
+    end
+  end
+
+  if car.blinking_time and car.blinking_time > 0 then
+    car.blinking_time = car.blinking_time - 1
+  end
+
+  -- Speed clamps, then the 8.8 fixed point carry (player_car_object.py:318-326,
+  -- object.py:84-100).
+  if car.y_speed > -C.MIN_SPEED then
+    car.y_speed = -C.MIN_SPEED
+  end
+  if car.y_speed < -C.MAX_SPEED then
     car.y_speed = -C.MAX_SPEED
   end
 
-  -- 8.8 fixed point: accumulate the fractional part and carry whole
-  -- pixels, which is the original's own loop (object.py:85-99).
+  -- Tyre marks go down *before* the position advances, so the segment runs
+  -- from where the car is now to where it is about to be
+  -- (player_car_object.py:323-326, 469-474). Only while actually spinning,
+  -- and only when the port asked for them.
+  if G.tyre_marks and (car.state == C.CAR_STATE_SPIN_R or car.state == C.CAR_STATE_SPIN_L) then
+    local a, b, c, d = tyre_coordinates(car.rotating_angle)
+    local e, f, g, h = tyre_coordinates(car.old_angle)
+    local nx, ny = compute_next(car)
+    add_tyre_mark(G, car.x + e, car.y + f, nx + a, ny + b)
+    add_tyre_mark(G, car.x + g, car.y + h, nx + c, ny + d)
+  end
+
   car.y_precision = car.y_precision + car.y_speed
   while car.y_precision > C.FP do
     car.y = car.y + 1
@@ -343,24 +560,52 @@ local function step_playing(G)
     car.x_precision = car.x_precision + C.FP
   end
 
-  -- The finish line: the original stops the car a little short of the top
-  -- of the strip (player_car_object.py:328-329).
+  -- The finish line (player_car_object.py:328-329).
   if car.y < -33 then
     car.y = -33
   end
 
-  -- Keep the car on the strip. The original has no such clamp: it stops the
-  -- car with a solid-tile collision test against the roadside scenery
-  -- (player_car_object.py:438-467), which is Phase 3 work here. Until that
-  -- lands, the strip edge is the stand-in wall. G.road_width is the loaded
-  -- map's width; the constant is the fallback so this module stays pure and
-  -- can be stepped headlessly, without a map.
-  local road_w = G.road_width or C.ROAD_WIDTH
-  if car.x < 0 then
-    car.x = 0
-  elseif car.x > road_w - 32 then
-    car.x = road_w - 32
+  car.old_angle = car.rotating_angle
+end
+
+-- ---- Playing ---------------------------------------------------------
+-- The vertical slice drives one car and scrolls the map under it. The
+-- physics is the original's, in its own units: a tick advances the car by
+-- y_speed / 256 pixels, and y_speed is an integer holding speed << 8
+-- (source/object.py:84-100, player_car_object.py:118-149).
+local function step_playing(G)
+  if G.ticks == 0 then
+    G.fuel = C.MAX_FUEL
+    -- The original drops the player at (dx/2 - 30, dy - 128) and lets the
+    -- camera settle around it (game.py:192-196).
+    G.car = G.car or {
+      x = 0, y = 0,           -- filled in by roadfighter.tyro once the map is known
+      x_speed = 0,
+      y_speed = 0,
+      x_precision = 0,
+      y_precision = 0,
+      state = C.CAR_STATE_DRIVING,
+      state_timmer = 0,
+      rotating_angle = 0,
+      old_angle = 0,
+      tile = 0,
+      blinking_time = 0,
+      bonus = 0,
+      bonus_timmer = 0,
+      next_bonus = 300,
+      goal_reached = false,
+    }
+    G.fy = 0.66
   end
+
+  local car = G.car
+  if not car then
+    return C.PLAYING_STATE
+  end
+
+  local keys = G.keys or K.DEFAULTS
+
+  step_car(G, car, keys)
 
   if G.fuel <= 0 and G.ticks > C.DEFAULT_START_DELAY then
     return C.GAMEOVER_STATE
@@ -372,6 +617,8 @@ local function step_playing(G)
 end
 
 -- ---- Game over -------------------------------------------------------
+-- Holds for GAMEOVER_TIME and then returns to the menu; any key after a
+-- few ticks skips the wait. The high score is banked on entry.
 local function step_gameover(G)
   if G.ticks == 0 then
     if G.score > G.hi then

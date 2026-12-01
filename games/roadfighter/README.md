@@ -75,15 +75,18 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 0 | engine fixes (`canvas.clip`, `sheet.image`, `music.play` loop, `window.fps`) | **done** |
 | 1 | skeleton + splash: state machine, every state drawn, menu, seeds | **done** |
 | 2 | map data + level rendering — all six levels pixel-exact | **done** |
-| 3 | the player car: physics verified tick-for-tick; visuals pending | in progress |
+| 3 | the player car: physics, all 7 states, sprites, scoreboard, tyre marks | **done** |
 | 4 | enemies, fuel, collisions | |
 | 5 | the rest: two players, options, replay | |
 
 The level renderer is not a placeholder: all six maps are baked from the
 original art and drawn quad-for-quad, and each one is **pixel-exact** against an
-independent Python reference compositor (`temp/rf_verify_levels.py`). The car's
-driving physics is likewise verified tick-for-tick against the original's own
-`CPlayerCarObject` over a 300-tick scripted run (`temp/probe_drive*.py`).
+independent Python reference compositor (`temp/rf_verify_levels.py`), car sprite
+included. The car's driving physics is likewise verified tick-for-tick against
+the original's own `CPlayerCarObject` over a 300-tick scripted run
+(`temp/probe_drive*.py`), and its seven-state machine against
+`temp/probe_carstates.tyro`.
 
-What is still a placeholder: the car sprite itself (a white box in the shot
-above), the fuel gauge (a plain rectangle), and the scoreboard font.
+What is still a placeholder: the scoreboard font (the original ships its own
+16 px TTF; the built-in font is used instead), and the engine audio, which has
+no pitch-to-speed yet.

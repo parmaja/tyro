@@ -146,6 +146,9 @@ local function ensure_level()
   G.car.y_precision = 0
   G.car.state = 1
   G.fy = M.FY_START
+  -- The original turns the remake extras on at startup (roadfighter.py:86),
+  -- and tyre marks are one of them. A fresh level starts with a clean road.
+  S.set_tyre_marks(G, true)
   return true
 end
 
@@ -251,11 +254,39 @@ local function draw_interlevel()
 end
 
 -- ---- The player's car ------------------------------------------------
--- Phase 2 draws the car as a stand-in: a sprite-shaped rectangle in the
--- player's colour. Phase 3 replaces this with the 9 real car tiles from
--- graphics/car1.png, which is why the position maths already matches the
--- original's (the car is drawn at its map position minus the camera).
-local CAR_W, CAR_H = 32, 64
+-- The car is 32x32 and comes from graphics/car1.png, a 96x288 sheet whose
+-- first column holds the 9 frames the original uses: 8 rotation angles
+-- and one wreck (player_car_object.py:409-414, EXPLOSION_TILES = 1).
+-- Columns 1 and 2 are the same poses lit differently and are unused.
+local CAR_W, CAR_H = 32, 32
+local CAR_IMAGE = "img/car1.png"
+
+-- ---- Tyre marks ------------------------------------------------------
+-- The original paints marks into one persistent dx*dy surface and blits it
+-- between the middleground and the objects (game.py:737-742). A surface
+-- that size is 22 million pixels for level 1, so the port keeps a ring
+-- buffer of segments instead and culls them by y, which is what the blit
+-- got for free.
+local function draw_tyre_marks(sx, sy, vp_w, vp_h)
+  local n = S.tyre_mark_count(G)
+  if n == 0 then
+    return
+  end
+  -- Marks are two pixels wide: the original draws each line twice, the
+  -- second offset by 1 px horizontally (game.py:create_tyre_mark). A
+  -- 2 px canvas.line is the same thing without the double pass.
+  canvas.color = colors.black
+  for i = 1, n do
+    local m = S.tyre_mark(G, i)
+    if m then
+      local x1, y1 = m.x - sx, m.y - sy
+      local x2, y2 = m.x2 - sx, m.y2 - sy
+      if (y1 >= -64 or y2 >= -64) and (y1 <= vp_h + 64 or y2 <= vp_h + 64) then
+        canvas.line(x1, y1, x2, y2, 2)
+      end
+    end
+  end
+end
 
 local function draw_player_car(car, sx, sy)
   if not car then
@@ -267,52 +298,87 @@ local function draw_player_car(car, sx, sy)
   if x + CAR_W < 0 or x > 352 or y + CAR_H < 0 or y > H then
     return
   end
+
+  -- The frame: the explosion frame is set by state 4, everything else
+  -- comes from the rotation angle (car_tile() in rf_states).
+  local frame = car.tile or 0
+  if frame < 0 or frame > 8 then
+    frame = 0
+  end
+
+  -- While blinking, the original blends the sprite towards white. The
+  -- canvas can only tint, so a plain alpha flicker stands in for it: it
+  -- reads as invulnerable and keeps the car visible.
+  if car.blinking_time and car.blinking_time > 0 then
+    local phase = (car.blinking_time // 4) % 2
+    if phase == 0 then
+      return                       -- off for a few ticks
+    end
+  end
+
   canvas.color = colors.white
-  canvas.rectangle(x, y, CAR_W, CAR_H, true)
-  canvas.color = colors.red
-  canvas.rectangle(x + 4, y + 6, CAR_W - 8, CAR_H - 24, true)
-  canvas.color = colors.black
-  canvas.rectangle(x + 6, y + 10, CAR_W - 12, 12, true)
+  canvas.image(x, y, CAR_IMAGE, 0, frame * CAR_H, CAR_W, CAR_H)
 end
 
 -- ---- The scoreboard --------------------------------------------------
--- The original's right-hand panel (roadfighter.py:279-339) with the
--- numbers this slice actually has: score, high score, level and the fuel
--- gauge. Phase 3 adds the speedometer and the minimap.
+-- The original's right-hand panel (roadfighter.py:279-339). The panel is
+-- a real 145x384 picture, not painted boxes: it carries the HIS CORE and
+-- SCORE frames, the level window and the SPEED/FUEL wells, and the numbers
+-- and bars are drawn on top of it.
+--
+-- The panel starts at x=352 and is 145 wide, so it overruns the 512 px
+-- screen by 15 px; the original tiles its last column to fill the gap
+-- (roadfighter.py:284-288), which is invisible here because that column is
+-- flat colour.
 local SB_X = 352
-local SB_W = W - 352
+local SB_IMAGE = "img/scoreboard.png"
+
+-- The two bar wells, in screen coordinates, from the original's own bar
+-- rectangles: x+28 for speed, x+76 for fuel, both ending at y=367, both
+-- 112 px tall at full (roadfighter.py:294-309).
+local BAR_H = 112
+local BAR_BOTTOM = 367
+local SPEED_BAR_X = SB_X + 28
+local FUEL_BAR_X = SB_X + 76
+local BAR_W = 32
+
+local function draw_bar(x, frac)
+  local h = math.floor(BAR_H * frac)
+  if h <= 0 then
+    return
+  end
+  if h > BAR_H then
+    h = BAR_H
+  end
+  canvas.color = colors.white
+  canvas.rectangle(x, BAR_BOTTOM - h, BAR_W, h, true)
+end
 
 local function draw_scoreboard()
-  canvas.color = colors.black
-  canvas.rectangle(SB_X, 0, SB_W, H, true)
-
-  canvas.color = colors.gold
-  canvas.text(SB_X + 12, 14, "SCORE")
+  -- the panel
   canvas.color = colors.white
-  canvas.text(SB_X + 12, 32, string.format("%d", G.score))
+  canvas.image(SB_X, 0, SB_IMAGE)
 
-  canvas.color = colors.gold
-  canvas.text(SB_X + 12, 62, "HI")
-  canvas.color = colors.white
-  canvas.text(SB_X + 12, 80, string.format("%d", G.hi))
+  -- The numbers sit in the panel's two windows (roadfighter.py:328-334):
+  -- the high score in green at x+103, y=21, the live score in red at
+  -- x+103, y=64. The original uses its own 16 px TTF; the built-in font
+  -- is the stand-in, so the numbers are placed on the same baseline but
+  -- will not be glyph-identical.
+  canvas.color = "00ff00"
+  canvas.text(SB_X + 103, 21, string.format("%d", G.hi))
+  canvas.color = "ff0000"
+  canvas.text(SB_X + 103, 64, string.format("%d", G.score))
 
-  canvas.color = colors.gold
-  canvas.text(SB_X + 12, 112, "LEVEL")
-  canvas.color = colors.white
-  canvas.text(SB_X + 12, 130, string.format("%d", G.level))
-
-  -- fuel: a vertical bar, filled from the bottom, the way the original
-  -- draws it (roadfighter.py:301-309)
-  canvas.color = colors.gold
-  canvas.text(SB_X + 12, 176, "FUEL")
-  local bx, by, bw, bh = SB_X + 12, 196, 24, 112
-  canvas.color = colors.darkgray
-  canvas.rectangle(bx, by, bw, bh, true)
-  local fh = math.floor(bh * G.fuel / C.MAX_FUEL)
-  if fh > 0 then
-    canvas.color = G.fuel > C.MAX_FUEL * 0.25 and colors.green or colors.red
-    canvas.rectangle(bx, by + bh - fh, bw, fh, true)
+  -- speed and fuel wells: the bar heights are the same fractions the
+  -- original uses, so a full tank is exactly as tall as its well
+  local speed_frac = 0
+  if G.car then
+    speed_frac = -G.car.y_speed / C.MAX_SPEED
   end
+  if speed_frac < 0 then speed_frac = 0 end
+  if speed_frac > 1 then speed_frac = 1 end
+  draw_bar(SPEED_BAR_X, speed_frac)
+  draw_bar(FUEL_BAR_X, G.fuel / C.MAX_FUEL)
 end
 
 local function draw_playing()
@@ -351,6 +417,10 @@ local function draw_playing()
   canvas.clip(0, 0, vp_w, vp_h)
   canvas.color = colors.white
   M.draw(LEVEL, sx, sy, vp_w, vp_h, function()
+    -- The original blits the tyre-mark surface between the middleground
+    -- and the objects (game.py:737-742), so the marks go here, under the
+    -- car and over the road.
+    draw_tyre_marks(sx, sy, vp_w, vp_h)
     draw_player_car(car, sx, sy)
   end)
   canvas.clip()

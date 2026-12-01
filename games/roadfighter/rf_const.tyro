@@ -106,6 +106,23 @@ M.CAR_INTERVAL = 38
 M.FENEMY_SPEED  = 24 * 256    -- 24 << 8
 M.FENEMY_HSPEED = 32 * 24
 
+-- ---- The player car's own states (player_car_object.py) --------------
+-- Not the game's state ids above: this is the car's little machine, which
+-- runs inside PLAYING_STATE. The numbers are the original's.
+M.CAR_STATE_WAITING   = 0     -- the start delay, frozen
+M.CAR_STATE_DRIVING   = 1     -- normal
+M.CAR_STATE_BOUNCE_R  = 2     -- knocked right, 10 ticks
+M.CAR_STATE_BOUNCE_L  = 3     -- knocked left, 10 ticks
+M.CAR_STATE_EXPLODING = 4     -- crash, 75 ticks, then recentre
+M.CAR_STATE_SPIN_R    = 5     -- spun by a collision on the left
+M.CAR_STATE_SPIN_L    = 6     -- spun by a collision on the right
+
+M.BOUNCE_TICKS       = 10     -- states 2 and 3 give up after this
+M.EXPLOSION_TICKS    = 75     -- state 4's total
+M.SPIN_TICKS         = 16     -- the "steer out of it" window
+M.BLINK_TICKS        = 32     -- invulnerable flicker after exploding
+M.START_DELAY_TICKS  = 8      -- DEFAULT_START_DELAY + 8: the car's own delay
+
 -- ---- Helpers ---------------------------------------------------------
 
 -- A tick count in seconds, for anything that needs wall time.

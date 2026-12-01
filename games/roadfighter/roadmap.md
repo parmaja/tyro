@@ -671,15 +671,27 @@ holds.
       + `temp/probe_drive_diff.py`): **all 300 ticks identical** on position,
       both speeds, both fixed-point residues, fuel and score.
 - [x] Fuel: `MAX_FUEL`, `FUEL_RECHARGE`, `FUEL_LOSS`, empty-fuel braking.
-- [ ] 9 visual states (straight, left/right ×1/2, crash, explosion, …)
-- [ ] Tyre marks: ring buffer of queued `world.rectangle` calls
+- [x] 9 visual states (straight, left/right ×1/2, crash, explosion, spin) —
+      all seven car states ported (`rf_states.step_car`) and verified by
+      `temp/probe_carstates.tyro`: bounce 10 ticks, explosion 75 + blink 32,
+      spin angle ±45°, collision-side mapping correct. Sprites are the real
+      32×32 frames from column 0 of `img/car1.png` (8 angles + wreck).
+- [x] Tyre marks: a 512-entry ring buffer of segments in map space, culled by
+      y and drawn between middleground and cars (`game.py:737-742`). The
+      original paints into one `dx × dy` surface — 22 M px for level 1 — which
+      is why the port keeps a ring instead. `M.tyre_coordinates` matches the
+      original's `_TYRE_COORDS_TABLE` interpolation on **all 360 angles**
+      (`temp/probe_tyrecoords_diff.py`), and marks go down *before* the
+      position advance, as the original does.
 - [ ] Engine audio pitch tied to speed via `sound.loopPitch`
 - [x] **One seeded `rng(seed)` instance threaded through the game** — required
       by the replay decision (§9 #4). Never call the global `rand()`; otherwise
       a replay cannot reproduce.
 - [x] Scripted input (`rf_input.script`) so a replay and a headless probe drive
       the simulation through exactly the same code path as a live keyboard.
-- **Accept:** car accelerates, steers, brakes and runs dry ✅; marks pending.
+- **Accept:** car accelerates, steers, brakes and runs dry ✅; all seven states,
+      sprites, scoreboard and tyre marks render. Audio pitch is the one
+      remaining item.
 
 > Two fidelity traps found by the tick-for-tick diff, both now fixed:
 > Python's `int()` **truncates toward zero** while Lua's `math.floor` rounds
