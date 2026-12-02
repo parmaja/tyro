@@ -1,0 +1,77 @@
+--======================================================================
+--  images_pixels.tyro - images.pixels() reads raw RGBA out of a file
+--======================================================================
+--  Run:  bin\tyro.exe tests\images_pixels.tyro --exit:4 --console
+--
+--  Asset bakers need this: a tile sheet can carry its own collision mask
+--  beside the art, but the mask has to be read out of the file before it
+--  can be baked into a table. The call answers width, height and a string
+--  of RGBA bytes, red first, row-major from the top - or nil and a
+--  message, never an exception.
+--======================================================================
+
+local FILE = "test_image_tile.png"   -- 32x32, opaque (90,140,220) at (0,0)
+
+local failures = 0
+local out = openfile("images_pixels_out.txt", "w")
+local function say(s)
+  println(s)
+  if out then out:write(s .. "\n") end
+end
+local function check(ok, what)
+  say((ok and "PASS " or "FAIL ") .. what)
+  if not ok then failures = failures + 1 end
+end
+
+-- ---- the whole file --------------------------------------------------
+local W, H, data, err = images.pixels(FILE)
+check(W == 32 and H == 32, "the file reports its size (got " ..
+  tostring(W) .. "x" .. tostring(H) .. ")")
+if not data then
+  println("images.pixels: cannot read " .. FILE .. ": " .. tostring(err))
+  exit(1)
+end
+check(#data == W * H * 4, "the byte count is w*h*4 (" .. #data .. ")")
+
+-- the top-left pixel is known: 90,140,220,255
+local r, g, b, a = data:byte(1), data:byte(2), data:byte(3), data:byte(4)
+check(r == 90 and g == 140 and b == 220 and a == 255,
+  string.format("pixel(0,0) is 90,140,220,255 (got %d,%d,%d,%d)", r, g, b, a))
+
+-- ---- the rectangle form ---------------------------------------------
+local sw, sh, sub = images.pixels(FILE, 8, 8, 16, 16)
+check(sw == 16 and sh == 16, "a rectangle reports its own size")
+check(sub and #sub == 16 * 16 * 4, "the rectangle's byte count is right")
+
+local mismatch = 0
+for y = 0, 15 do
+  for x = 0, 15 do
+    local fi = ((8 + y) * W + (8 + x)) * 4 + 1
+    local si = (y * 16 + x) * 4 + 1
+    for k = 0, 3 do
+      if data:byte(fi + k) ~= sub:byte(si + k) then mismatch = mismatch + 1 end
+    end
+  end
+end
+check(mismatch == 0, "the rectangle matches the full read (" ..
+  mismatch .. " differing bytes)")
+
+-- ---- clamping --------------------------------------------------------
+local cw, ch = images.pixels(FILE, 24, 24, 100, 100)
+check(cw == 8 and ch == 8, "an overhanging rectangle is clamped (" ..
+  tostring(cw) .. "x" .. tostring(ch) .. ")")
+
+local ow, oerr = images.pixels(FILE, 900, 900, 10, 10)
+check(ow == nil and type(oerr) == "string",
+  "a rectangle outside answers nil, message")
+
+-- ---- errors are values ----------------------------------------------
+local mw, merr = images.pixels("does-not-exist.png")
+check(mw == nil and type(merr) == "string", "a missing file answers nil, message")
+
+if failures == 0 then
+  say("images_pixels: all checks passed")
+else
+  say("images_pixels: " .. failures .. " check(s) failed")
+end
+if out then out:close() end

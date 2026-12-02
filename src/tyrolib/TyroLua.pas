@@ -220,6 +220,7 @@ type
     function Box_func(L: Plua_State): integer; cdecl;
     function Poly_func(L: Plua_State): integer; cdecl;
     function Atlas_func(L: Plua_State): integer; cdecl;
+    function Pixels_func(L: Plua_State): integer; cdecl;
     //The paint sheet behind a table argument (a sheet made by images.new),
     //or nil when the argument is anything else.
     function SheetArg(L: Plua_State; AIndex: Integer): TLuaImage;
@@ -2967,6 +2968,7 @@ begin
   Lua.State.Register('images', 'box', Self, Images.Box_func);
   Lua.State.Register('images', 'poly', Self, Images.Poly_func);
   Lua.State.Register('images', 'atlas', Self, Images.Atlas_func);
+  Lua.State.Register('images', 'pixels', Self, Images.Pixels_func);
 
   // Tilemap system: tiles.new(...) creates a map, tiles.find(name) finds one.
   // A map table (returned by tiles.new) carries map:load/resize/set/get/data/
@@ -9163,6 +9165,132 @@ begin
   lua_pop(L, 1);
   if idx >= 0 then
     Result := Items[idx];
+end;
+
+//images.pixels('file.png' [, x, y, w, h]) -> width, height, raw RGBA bytes
+//Reads a PNG/JPG (or a rectangle of it) into a Lua string, four bytes a pixel,
+//red first, row-major from the top. Asset bakers need this: a tile sheet can
+//carry its own collision mask beside the art, but reading the mask out of the
+//file is the only way to bake it into a table. The whole-file form returns the
+//size too, so a caller that knows only the path can work out its own rects.
+function TLuaImages.Pixels_func(L: Plua_State): integer; cdecl;
+var
+  aFileName, aMsg: string;
+  Img, Crop: TImage;
+  X, Y, W, H, Row, Col, Size: Integer;
+  Data, Src: PByte;
+  Buffer: PAnsiChar;
+begin
+  if L.ArgsCount < 1 then
+  begin
+    L.PushNil;
+    L.PushString('images.pixels: needs a file name');
+    Exit(2);
+  end;
+  aFileName := Res.GuessFileName(L.ToString(1));
+  Img := RayLib.LoadImage(PUTF8Char(UTF8String(aFileName)));
+  if not RayLib.IsImageValid(Img) then
+  begin
+    RayLib.UnloadImage(Img);
+    L.PushNil;
+    L.PushString('images.pixels: cannot read ' + aFileName);
+    Exit(2);
+  end;
+  try
+    //raylib only guarantees the byte order of a known format; ask for RGBA8
+    //so the copy below is four bytes a pixel, red first.
+    RayLib.ImageFormat(Img, Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
+    if L.ArgsCount >= 5 then
+    begin
+      X := L.ToInteger(2);
+      Y := L.ToInteger(3);
+      W := L.ToInteger(4);
+      H := L.ToInteger(5);
+    end
+    else
+    begin
+      X := 0;
+      Y := 0;
+      W := Img.Width;
+      H := Img.Height;
+    end;
+    //clamp the rectangle into the image rather than failing: a caller that
+    //asks for a rect running off the edge gets the part that exists
+    if X < 0 then
+    begin
+      W := W + X;
+      X := 0;
+    end;
+    if Y < 0 then
+    begin
+      H := H + Y;
+      Y := 0;
+    end;
+    if X + W > Img.Width then
+      W := Img.Width - X;
+    if Y + H > Img.Height then
+      H := Img.Height - Y;
+    if (W < 1) or (H < 1) then
+    begin
+      L.PushNil;
+      L.PushString('images.pixels: the rectangle is outside the image');
+      Exit(2);
+    end;
+
+    if (X = 0) and (Y = 0) and (W = Img.Width) and (H = Img.Height) then
+      Crop := Img
+    else
+    begin
+      Crop := RayLib.ImageFromImage(Img, RectangleOf(X, Y, W, H));
+      if not RayLib.IsImageValid(Crop) then
+      begin
+        RayLib.UnloadImage(Crop);
+        L.PushNil;
+        L.PushString('images.pixels: could not crop ' + aFileName);
+        Exit(2);
+      end;
+      RayLib.ImageFormat(Crop, Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
+    end;
+    try
+      Size := W * H * 4;
+      Buffer := GetMem(Size);
+      if Buffer = nil then
+      begin
+        L.PushNil;
+        L.PushString('images.pixels: out of memory');
+        Exit(2);
+      end;
+      try
+        Data := PByte(Crop.Data);
+        Src := PByte(Buffer);
+        //raylib keeps images top-down already, but guard the stride: some
+        //loaders leave a padded row, so copy row by row from Width.
+        for Row := 0 to H - 1 do
+        begin
+          for Col := 0 to W - 1 do
+          begin
+            Src^ := (Data + (Row * Crop.Width + Col) * 4)^;
+            (Src + 1)^ := (Data + (Row * Crop.Width + Col) * 4 + 1)^;
+            (Src + 2)^ := (Data + (Row * Crop.Width + Col) * 4 + 2)^;
+            (Src + 3)^ := (Data + (Row * Crop.Width + Col) * 4 + 3)^;
+            Inc(Src, 4);
+          end;
+        end;
+        //push in the order the caller reads them: [w][h][data]
+        L.PushInteger(W);
+        L.PushInteger(H);
+        lua_pushlstring(L, Buffer, Size);
+        Result := 3;
+      finally
+        FreeMem(Buffer);
+      end;
+    finally
+      if Crop.Data <> Img.Data then
+        RayLib.UnloadImage(Crop);
+    end;
+  finally
+    RayLib.UnloadImage(Img);
+  end;
 end;
 
 //images.save(sheet, 'file.png') -> queue a PNG write of the sheet's pixels.

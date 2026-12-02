@@ -61,6 +61,28 @@ can use a generated sheet with `sprite:fromimage(sheet)`.
 optional fourth. Point order does not matter: the canvas normalises triangle
 winding for the renderer, so both clockwise and counter-clockwise lists fill.
 
+### Reading pixels back
+
+`images.pixels(file [, x, y, w, h])` reads a picture's raw bytes, so a script
+can inspect art it did not draw:
+
+```lua
+local w, h, data = images.pixels("tiles.png")                 -- the whole file
+local _, _, mask = images.pixels("tiles.png", 64, 0, 32, 32)  -- one rectangle
+
+-- four bytes a pixel, red first, row-major from the top
+local i = (y * w + x) * 4
+local r, g, b, a = data:byte(i + 1), data:byte(i + 2), data:byte(i + 3), data:byte(i + 4)
+```
+
+It answers `width, height, bytes`, or `nil, message` when the file cannot be
+read. A rectangle running off the edge is **clamped** to the part that exists
+rather than failing; one entirely outside answers `nil, message`.
+
+This is what an asset baker needs when a sheet carries more than art — a
+collision mask beside each tile, say, which has to be read out of the file
+before it can be baked into a table.
+
 ### Compositing a loaded picture onto a sheet
 
 A sheet is also a canvas, so it can take a picture off disk with

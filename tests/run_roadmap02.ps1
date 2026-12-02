@@ -37,7 +37,10 @@ $cases = @(
     # --modulepath=<dir>: the extra require() root, and the proof that the
     # sandbox still holds without it (same script, run twice).
     @{ Script='tests\modulepath.tyro'; Flag='--exit'; Code=0; Extra='--modulepath=tests\modulepath_lib'; Golden='modulepath_out.txt'; Pattern='failures=0' },
-    @{ Script='tests\modulepath.tyro'; Flag='--exit'; Code=0; Extra='absent'; Golden='modulepath_absent_out.txt'; Pattern='failures=0' }
+    @{ Script='tests\modulepath.tyro'; Flag='--exit'; Code=0; Extra='absent'; Golden='modulepath_absent_out.txt'; Pattern='failures=0' },
+    # images.pixels(): raw RGBA readback, which an asset baker needs to pull a
+    # collision mask out of the sheet it sits beside.
+    @{ Script='tests\images_pixels.tyro'; Flag='--exit'; Code=0; Golden='images_pixels_out.txt'; Pattern='all checks passed' }
 )
 $failed = 0
 Remove-Item 'tests\roadmap02_p1_restart_count.txt',
@@ -52,7 +55,8 @@ Remove-Item 'tests\clip_out.txt', 'tests\clip_sheet.png',
   'tests\sheet_image_atlas.sprite', 'tests\music_loop_out.txt',
   'tests\music_loop_probe.wav', 'tests\canvas_alpha_out.txt',
   'tests\canvas_alpha.png',
-  'tests\modulepath_out.txt', 'tests\modulepath_absent_out.txt' -ErrorAction SilentlyContinue
+  'tests\modulepath_out.txt', 'tests\modulepath_absent_out.txt',
+  'tests\images_pixels_out.txt' -ErrorAction SilentlyContinue
 foreach ($c in $cases) {
     $extra = $c.Extra
     if ($extra) {
