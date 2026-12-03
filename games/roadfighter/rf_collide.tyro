@@ -1,0 +1,192 @@
+--======================================================================
+--  rf_collide.tyro - Road Fighter: pixel masks and AABB collision
+--======================================================================
+--  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
+--  folder).
+--
+--  The original collides objects by their *pixel masks*, not their
+--  bounding boxes: every CTile made with `collision=True` copies a
+--  black/white bitmap out of the tile sheet and turns it into a
+--  CollisionMap, then two objects overlap when their masks share a lit
+--  pixel (source/tile.py:26-78, source/object.py:40-47).
+--
+--  The mask lives in the sheet itself, in the third column: the picture
+--  is at (x, y), its alpha mask at (x + w, y) and its collision mask at
+--  (x + w * 2, y) (source/tile.py:91-98). Any channel >= 128 is solid
+--  (source/auxiliar.py:surface_bw).
+--
+--  Two things make this cheap enough to do at load time:
+--
+--   * A mask is stored as RUNS, not bits. Every row of every mask this
+--     game uses is a single contiguous run, so a 32x128 mask costs 128
+--     pairs of numbers instead of 4096 booleans. The road's diagonal
+--     edges are the reason the runs matter: their bounding box would
+--     block the road, and only the runs describe the real shape.
+--   * Masks are cached by (file, x, y, w, h), so the 4000 quads in a
+--     level resolve to the ~10 distinct masks they actually name.
+--
+--  Collision then tests two run-lists against each other. That is the
+--  same answer the original's per-pixel loop gives, in a fraction of the
+--  work.
+--======================================================================
+
+local M = {}
+
+-- A run is stored as two numbers in a flat array: first x, last x. `runs[i]`
+-- is the start of row i-1's run list and `runs[i+1]` its end.
+--
+-- mask = { w, h, rows = {start, ...}, runs = {x0, x1, ...} }
+
+-- ---- Reading a mask out of a sheet -----------------------------------
+-- Builds the run table for one rectangle's collision column. The sheet is
+-- read once and remembered, because a level names the same PNG for every
+-- quad it has.
+local sheet_cache = {}
+
+local function sheet_pixels(file)
+  local cached = sheet_cache[file]
+  if cached then
+    return cached.w, cached.h, cached.data
+  end
+  local w, h, data, err = images.pixels(file)
+  if not w then
+    return nil, err
+  end
+  sheet_cache[file] = { w = w, h = h, data = data }
+  return w, h, data
+end
+
+-- The solid runs of one row of a mask, appended to `out`.
+local function row_runs(sw, data, x0, y, w, out)
+  local base = y * sw
+  local start = nil
+  for x = 0, w - 1 do
+    -- any channel at or above 128 counts as solid (surface_bw)
+    local i = (base + x0 + x) * 4 + 1
+    local solid = data:byte(i) >= 128
+      or data:byte(i + 1) >= 128
+      or data:byte(i + 2) >= 128
+    if solid then
+      if not start then
+        start = x
+      end
+    elseif start then
+      out[#out + 1] = start
+      out[#out + 1] = x - 1
+      start = nil
+    end
+  end
+  if start then
+    out[#out + 1] = start
+    out[#out + 1] = w - 1
+  end
+end
+
+-- mask_from_sheet(file, sx, sy, w, h) -> a mask, or nil + message.
+-- Reads the collision column at (sx + w * 2, sy).
+function M.mask_from_sheet(file, sx, sy, w, h)
+  local sw, sh, data, err = sheet_pixels(file)
+  if not sw then
+    return nil, err
+  end
+  local cx = sx + w * 2
+  if cx + w > sw or sy + h > sh then
+    return nil, "collision column runs off " .. file
+  end
+  local rows, runs = {}, {}
+  for y = 0, h - 1 do
+    rows[y + 1] = #runs + 1
+    row_runs(sw, data, cx, sy + y, w, runs)
+  end
+  rows[h + 1] = #runs + 1
+  return { w = w, h = h, rows = rows, runs = runs }
+end
+
+-- ---- Testing two masks ----------------------------------------------
+-- do_masks_collide(a, ax, ay, b, bx, by): true when the two masks, placed at
+-- those positions, share a solid pixel. This is CollisionMap.collides_with
+-- (source/tile.py:51-78), done run against run.
+function M.do_masks_collide(a, ax, ay, b, bx, by)
+  -- bounding-box rejection first, exactly as the original does
+  local x0 = ax > bx and ax or bx
+  local y0 = ay > by and ay or by
+  local x1 = (ax + a.w < bx + b.w) and (ax + a.w) or (bx + b.w)
+  local y1 = (ay + a.h < by + b.h) and (ay + a.h) or (by + b.h)
+  if x0 >= x1 or y0 >= y1 then
+    return false
+  end
+
+  -- walk the overlapping rows only
+  for y = y0, y1 - 1 do
+    local ar = y - ay
+    local br = y - by
+    local ai = a.rows[ar + 1]
+    local ae = a.rows[ar + 2]
+    if ai < ae then
+      local bi = b.rows[br + 1]
+      local be = b.rows[br + 2]
+      -- two sorted run lists: a single sweep decides it
+      while ai < ae and bi < be do
+        local as, aen = a.runs[ai], a.runs[ai + 1]
+        local bs, ben = b.runs[bi], b.runs[bi + 1]
+        -- bring the runs into the same coordinate space
+        local asx, aex = as + ax, aen + ax
+        local bsx, bex = bs + bx, ben + bx
+        if asx <= bex and bsx <= aex then
+          return true
+        end
+        if aex < bex then
+          ai = ai + 2
+        else
+          bi = bi + 2
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- ---- A box, for objects whose art has no mask -----------------------
+-- An object with no collision column (an enemy car's sheet has one, but a
+-- plain fuel can need not) can still be tested as a filled rectangle. The
+-- original answers "no collision" for a tile with no collision_data
+-- (source/object.py:45-46), so this is only used where a box is wanted on
+-- purpose - the tyre-mark and scoreboard code never collide at all.
+function M.box_mask(w, h)
+  local rows, runs = {}, {}
+  for y = 0, h - 1 do
+    rows[y + 1] = #runs + 1
+    runs[#runs + 1] = 0
+    runs[#runs + 1] = w - 1
+  end
+  rows[h + 1] = #runs + 1
+  return { w = w, h = h, rows = rows, runs = runs }
+end
+
+function M.do_boxes_overlap(ax, ay, aw, ah, bx, by, bw, bh)
+  return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+end
+
+-- ---- Loading a level's masks ----------------------------------------
+-- Every distinct solid rect in the level, read from its sheet once. The bake
+-- marks which rects are solid (`solid = true` on the rect); the pixels
+-- themselves come from the PNG, which is why a level file stays small.
+--
+-- Returns the level's mask list, indexed the way `rects` is, plus a count of
+-- how many quads are solid (for the bucket tables below).
+function M.load_level_masks(L)
+  local masks = {}
+  for id, r in ipairs(L.rects) do
+    if r[8] then                       -- solid
+      local file = L.files[r[5]]
+      local m, err = M.mask_from_sheet(file, r[1], r[2], r[3], r[4])
+      if not m then
+        return nil, "rect " .. id .. ": " .. tostring(err)
+      end
+      masks[id] = m
+    end
+  end
+  return masks
+end
+
+return M

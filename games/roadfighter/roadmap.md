@@ -706,23 +706,48 @@ holds.
 > (`player_car_object.py:328-329`).
 >
 > The port has no `x` clamp in the original — the car is stopped by solid-tile
-> collisions (`player_car_object.py:438-467`), which is Phase 4 work. Until
-> that lands, `step_playing` uses the strip edge as a stand-in wall, with
-> `C.ROAD_WIDTH` as the fallback so the module stays pure and can be stepped
-> headlessly with no map loaded.
+> collisions (`player_car_object.py:438-467`), which Phase 4 has now supplied:
+> `step_car_collisions` tests fuel, solid, car, oil and water in the original's
+> order, and the world is built by `M.set_level` so `rf_states` still never
+> touches the disk.
 
-### Phase 4 — Enemies + collision (2 sessions)
+### Phase 4 ✅ — Enemies + collision (2 sessions)
 
-- [ ] 5 enemy behaviours: normal, racer, slidder, truck, fast car
-- [ ] Spawn patterns per level (`_spawn_race_objects` tables)
-- [ ] Collision: AABB first, then per-frame mask check only on candidates
-- [ ] Explosions (12-frame) + particles
-- **Accept:** traffic appears, collides, explodes; render stays ≥60 fps.
+- [x] 5 enemy behaviours: normal, racer, slidder, truck, fast car
+- [x] Spawn patterns per level (`_spawn_race_objects` tables)
+- [x] Collision: per-pixel masks as run-lists, resolved per candidate
+- [x] Explosions (12-frame) + particles
+- **Accept:** traffic appears, collides, explodes; render stays ≥60 fps. ✅
 
-### Phase 5 — Obstacles, fuel, semaphore (1 session)
+Phase 4 verification (all in `temp/`, all diffed against the real Python):
 
-- [ ] Oil (spins), water (slows), rock (solid) with per-level probability
-- [ ] Fuel pickups + gauge
+| Probe | Result |
+|-------|--------|
+| `probe_crashseq.tyro` vs `probe_crashseq_ref.py` | **430 ticks identical** across 5 scenarios (wall crash, car crash, fuel pickup, side swipe, full explosion lifecycle), sounds included |
+| `probe_enemy.tyro` vs `probe_enemy_ref.py` | 6 scenarios, 720 ticks, 0 differing |
+| `probe_gap3.tyro` vs `probe_gap_ref.py` | 8 rows × 352 cells, 0 differing |
+| `probe_masks.tyro` vs `probe_masks_diff.py` | 34 masks, 19 008 offsets, 0 mismatches |
+| `probe_pattern.tyro` vs `probe_pattern_ref.py` | 6 level tables + 4 chance tables byte-identical |
+| `probe_drive.tyro` vs `probe_drive_diff.py` | 300 ticks identical (physics unchanged) |
+
+Three bugs the crash-sequence diff caught, all invisible to the unit probes:
+
+1. **The player's collision mask is per-rotation-frame.** All nine frames of
+   `car1.png` carry different masks; the port pinned frame 0, so a spinning
+   car collided with a shape it was no longer showing. Fixed by making `rect`
+   a frame strip (`O.PLAYER_TILES`) resolved through `O.object_rect`.
+2. **`car_tile` divided by `8 - 1` instead of `9 - 1`.** `ntiles` is 9 (8
+   angles plus the wreck) and `EXPLOSION_TILES` is 1, so the divisor is 8.
+   The port put 315° on frame 6 instead of 7.
+3. **The fuel constants were the pre-`init_game` ones.** `constants.py` says
+   2048/384/256, but `CGame.init_game` unconditionally overwrites them to
+   2500/400/225 for mode 0 — and differently per mode — before scaling by the
+   fuel factor. Added `C.MODE_FUEL` + `C.apply_mode`.
+
+### Phase 5 ✅ — Obstacles, fuel (1 session)
+
+- [x] Oil (spins), water (slows), rock (solid) with per-level probability
+- [x] Fuel pickups + gauge + bonus ladder (300 → 500 → 800 → 1000)
 - [ ] Semaphore 5-state start sequence, `SEMAPHORE_TIME * 7` start delay
 - **Accept:** full race start-to-goal works.
 

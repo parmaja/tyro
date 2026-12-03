@@ -24,20 +24,22 @@ return {
     [6] = "img/level4.png",
   },
 
-  -- {sx, sy, w, h, file, mx, my} - the distinct rectangles, shared by
-  -- every quad. (mx, my) is the tile's mask: the same rectangle sits
-  -- beside the picture and its greyscale is the tile's alpha.
+  -- {sx, sy, w, h, file, mx, my [, solid]} - the distinct rectangles,
+  -- shared by every quad. (mx, my) is the tile's mask: the same rectangle
+  -- sits beside the picture and its greyscale is the tile's alpha. The
+  -- optional `solid` marks a tile that blocks: its collision mask lives in
+  -- the sheet's third column, and rf_collide reads it from the PNG.
   rects = {
     {320,0,128,128,6,448,0},
-    {0,128,32,128,1,32,128},
-    {96,128,32,128,1,128,128},
+    {0,128,32,128,1,32,128,true},
+    {96,128,32,128,1,128,128,true},
     {0,0,48,128,1,48,0},
-    {192,128,32,128,1,224,128},
-    {288,128,32,128,1,320,128},
+    {192,128,32,128,1,224,128,true},
+    {288,128,32,128,1,320,128,true},
     {144,0,64,128,1,208,0},
-    {288,256,32,128,1,320,256},
+    {288,256,32,128,1,320,256,true},
     {336,0,64,128,1,400,0},
-    {192,256,32,128,1,224,256},
+    {192,256,32,128,1,224,256,true},
     {176,0,72,592,6,248,0},
     {0,0,88,592,6,88,0},
   },

@@ -1,0 +1,1010 @@
+--======================================================================
+--  rf_objects.tyro - Road Fighter: the objects on the road
+--======================================================================
+--  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
+--  folder).
+--
+--  The original's objects are C++ classes sharing one CObject base
+--  (source/object.py:14-72, CCarObject at :75-100). Lua has no
+--  inheritance, so each kind here is a plain table with a `kind` field
+--  and one `step` function per kind, dispatched from M.step. That keeps
+--  the behaviour of each class in one readable block, which is what a
+--  reader coming from the Python wants.
+--
+--  What every object carries:
+--
+--    x, y                position in map space
+--    x_precision         the 8.8 fixed point carry for x (object.py:93-99)
+--    y_precision         ... and for y
+--    x_speed, y_speed    speed << 8, so a tick moves by speed / 256 px
+--    constitution        the bit set in constants.py:56-62
+--    state, state_timmer the object's own little machine
+--    draw_x, draw_y      where collision looks, not where x/y says
+--                        (object.py:47) - only recentring changes these
+--
+--  Collision is pixel-mask against pixel-mask (rf_collide.tyro), which
+--  is why the road's diagonal edges behave: an AABB would block the
+--  road, the mask lets the car through the gap.
+--======================================================================
+
+local C = require("rf_const")
+local X = require("rf_collide")
+local MAP = require("rf_map")
+
+local M = {}
+
+-- ---- The sheet each object's art lives in ----------------------------
+-- The original builds CTiles from these at load time (game.py:278-321).
+-- A tile here is {file, sx, sy, w, h}: the picture's rectangle. The
+-- collision mask sits in the third column of the same sheet, which is
+-- where rf_collide.mask_from_sheet reads it from.
+M.SHEETS = {
+  player1 = "img/car1.png",
+  player2 = "img/car2.png",
+  enemy   = "img/enemycars.png",
+  fuel    = "img/fuel.png",
+  obstacles = "img/obstacles.png",
+  explosion = "img/explosion.png",
+}
+
+-- The enemy frames, in the original's order (game.py:286-289). Index 1
+-- is the racer/fast-car frame, 2 the normal car, 3 the slidder, 4 the
+-- truck (which is 32x64, not 32x32).
+M.ENEMY_TILES = {
+  { file = "enemy", sx = 0, sy = 0,  w = 32, h = 32 },
+  { file = "enemy", sx = 0, sy = 32, w = 32, h = 32 },
+  { file = "enemy", sx = 0, sy = 64, w = 32, h = 32 },
+  { file = "enemy", sx = 0, sy = 96, w = 32, h = 64 },
+}
+
+-- The player's nine frames: 8 rotations plus the wreck
+-- (game.py:280-285 builds CTiles 0..8 from the sheet). Each has its own
+-- collision mask - the car turns, so its footprint turns with it - which
+-- is why the mask cannot be pinned to frame 0. The sprite is at (0, i*32)
+-- and the mask column at (64, i*32).
+M.PLAYER_TILES = {}
+for i = 0, 8 do
+  M.PLAYER_TILES[i + 1] = { file = "player1", sx = 0, sy = i * 32, w = 32, h = 32 }
+end
+
+-- The tile an object collides with: the frame it is currently showing,
+-- falling back to its first. A rect with `frames` is a strip; anything
+-- else is a single picture.
+local function object_rect(obj)
+  local r = obj.rect
+  if not r then
+    return nil
+  end
+  if r.frames and obj.tile then
+    return r.frames[obj.tile + 1] or r.frames[1]
+  end
+  return r
+end
+M.object_rect = object_rect
+
+-- The fuel can (game.py:305) and the three obstacles (:313-315). The
+-- obstacle sheet is a third as wide as it is tall per cell: the picture
+-- occupies the left third, the alpha mask the middle, the collision mask
+-- the right - the same layout every tile sheet here uses.
+M.FUEL_TILE = { file = "fuel", sx = 0, sy = 0, w = 32, h = 32 }M.OBSTACLE_TILES = {
+  { file = "obstacles", sx = 0, sy = 0,  w = 32, h = 32 },   -- oil
+  { file = "obstacles", sx = 0, sy = 32, w = 32, h = 32 },   -- water
+  { file = "obstacles", sx = 0, sy = 64, w = 32, h = 32 },   -- rock
+}
+
+-- ---- The mask cache --------------------------------------------------
+-- Masks are read out of the sheets once and shared by every object that
+-- uses the same tile. A level's 4000 quads resolve to ~10 masks; the
+-- cars add five more, all of them reused for every enemy on the road.
+local mask_cache = {}
+
+local function rect_mask(rect)
+  local key = rect.file .. ":" .. rect.sx .. ":" .. rect.sy .. ":" ..
+    rect.w .. ":" .. rect.h
+  local m = mask_cache[key]
+  if m == nil then
+    m = X.mask_from_sheet(M.SHEETS[rect.file], rect.sx, rect.sy,
+      rect.w, rect.h)
+    if not m then
+      -- a missing mask means the object can never collide, which is the
+      -- original's answer for a tile with no collision_data
+      m = false
+    end
+    mask_cache[key] = m
+  end
+  return m or nil
+end
+M.rect_mask = rect_mask
+
+-- ---- Building objects ------------------------------------------------
+-- Every object is the same shape; the kind picks the behaviour.
+local function new_object(kind, x, y, rect, constitution)
+  return {
+    kind = kind,
+    x = x, y = y,
+    draw_x = x, draw_y = y,
+    x_precision = 0, y_precision = 0,
+    x_speed = 0, y_speed = 0,
+    rect = rect,
+    constitution = constitution,
+    state = 0,
+    state_timmer = 0,
+  }
+end
+
+function M.new_fuel(x, y)
+  local o = new_object("fuel", x, y, M.FUEL_TILE, C.CONSTITUTION_FUEL)
+  return o
+end
+
+function M.new_obstacle(kind_index, x, y)
+  local constitutions = {
+    C.CONSTITUTION_OIL,
+    C.CONSTITUTION_WATER,
+    C.CONSTITUTION_SOLID,
+  }
+  local o = new_object("obstacle", x, y, M.OBSTACLE_TILES[kind_index + 1],
+    constitutions[kind_index + 1])
+  return o
+end
+
+-- The five enemy kinds (game.py:776-789). `tile_index` is 1-based into
+-- M.ENEMY_TILES. The truck is the odd one out: its constitution
+-- includes SOLID, so it blocks as well as being a car
+-- (enemy_truck_object.py:18).
+local ENEMY_KIND = {
+  [0] = "normal",
+  [1] = "racer",
+  [2] = "slidder",
+  [3] = "truck",
+  [5] = "fast",
+}
+local ENEMY_TILE_INDEX = {
+  [0] = 2,   -- normal car  -> (0, 32)
+  [1] = 1,   -- racer       -> (0, 0)
+  [2] = 3,   -- slidder     -> (0, 64)
+  [3] = 4,   -- truck       -> (0, 96), 32x64
+  [5] = 1,   -- fast car    -> (0, 0), same frame as the racer
+}
+
+function M.new_enemy(enemy_type, x, y, start_delay)
+  local kind = ENEMY_KIND[enemy_type]
+  if not kind then
+    return nil
+  end
+  local o = new_object(kind, x, y, M.ENEMY_TILES[ENEMY_TILE_INDEX[enemy_type]],
+    C.CONSTITUTION_CAR)
+  if kind == "truck" then
+    o.constitution = C.CONSTITUTION_SOLID | C.CONSTITUTION_CAR
+  end
+  o.state_timmer = start_delay or 0
+  o.following_right_border = true
+  o.distance_to_border = -1
+  o.slide_direction = 0
+  o.slide_speed = 0
+  o.slide_timmer = 0
+  o.advanced = false
+  return o
+end
+
+-- ---- Explosions ------------------------------------------------------
+-- CExplosionObject (explosion_object.py:9-21): 12 frames of 64x64, one
+-- every other tick. The original passes first_tile/last_tile so a caller
+-- can use a sub-range; the only caller uses 0..11.
+function M.new_explosion(x, y)
+  local o = new_object("explosion", x, y, nil, C.CONSTITUTION_NONE)
+  o.timmer = 0
+  o.ntiles = 12
+  return o
+end
+
+-- CParticleExplosion (particle_explosion_object.py:16-77): 32 particles
+-- in four fire colours, each with a random direction, speed and life.
+-- `rand` is the game's single seeded rng, passed in so the burst replays
+-- with the run that produced it.
+local FIRE_COLORS = { "ffff00", "ffa500", "ff0000", "ff6400" }
+
+function M.new_particles(x, y, rand)
+  local o = new_object("particles", x, y, nil, C.CONSTITUTION_NONE)
+  o.particles = {}
+  for i = 1, 32 do
+    local angle = rand() * math.pi * 2.0
+    local speed = 1.5 + rand() * 4.0
+    o.particles[i] = {
+      fx = x + (rand(9) - 5),      -- -4..4, so they do not all start alike
+      fy = y + (rand(9) - 5),
+      vx = math.cos(angle) * speed,
+      vy = math.sin(angle) * speed,
+      life = rand(18, 35),
+      max_life = 0,                -- filled in below: it is the same number
+      color = FIRE_COLORS[rand(4)],
+    }
+    o.particles[i].max_life = o.particles[i].life
+  end
+  return o
+end
+
+-- ---- Fixed point -----------------------------------------------------
+-- object.py:84-100. A tick adds the speed to the precision, then carries
+-- whole pixels out of it.
+local function advance(o)
+  o.y_precision = o.y_precision + o.y_speed
+  while o.y_precision > C.FP do
+    o.y = o.y + 1
+    o.y_precision = o.y_precision - C.FP
+  end
+  while o.y_precision < -C.FP do
+    o.y = o.y - 1
+    o.y_precision = o.y_precision + C.FP
+  end
+  o.x_precision = o.x_precision + o.x_speed
+  while o.x_precision > C.FP do
+    o.x = o.x + 1
+    o.x_precision = o.x_precision - C.FP
+  end
+  while o.x_precision < -C.FP do
+    o.x = o.x - 1
+    o.x_precision = o.x_precision + C.FP
+  end
+end
+
+local function get_dx(o)
+  return o.rect and o.rect.w or 0
+end
+local function get_dy(o)
+  return o.rect and o.rect.h or 0
+end
+M.get_dx = get_dx
+M.get_dy = get_dy
+
+-- ---- The world -------------------------------------------------------
+-- Everything a behaviour needs to see: the level, its solid masks, the
+-- object list and the players. The original keeps these on the game
+-- object; grouping them here keeps the behaviours free of globals, so a
+-- probe can build a world and step it headless.
+function M.new_world(L, rand)
+  local w = {
+    map = L,
+    rand = rand,
+    objects = {},     -- every live object, in the original's order
+    players = {},     -- the focusing objects, i.e. the human cars
+    solid = {},       -- rect table -> its mask, for the solid walk
+    masks = {},
+    dx = L and L.dx or C.ROAD_WIDTH,
+  }
+  if L then
+    local masks, err = X.load_level_masks(L)
+    if not masks then
+      return nil, err
+    end
+    w.masks = masks
+    -- each_solid hands back the rect table itself, so the mask lookup is
+    -- by identity rather than by a second index
+    for id, r in ipairs(L.rects) do
+      if masks[id] then
+        w.solid[r] = masks[id]
+      end
+    end
+  end
+  -- What a solid tile answers to object_collision. The original returns
+  -- the background CObject, which carries CONSTITUTION_NONE, so callers
+  -- that ask "did I hit a car?" get a false answer from a wall - that is
+  -- the behaviour, not an oversight.
+  w.solid_rect = {
+    kind = "tile", x = 0, y = 0, draw_x = 0, draw_y = 0,
+    constitution = C.CONSTITUTION_NONE,
+    state = 0, state_timmer = 0,
+  }
+  -- Two hooks the behaviours call. They are fields rather than globals so
+  -- a headless probe can leave them empty and the simulation still runs:
+  -- neither changes what the objects do.
+  w.sound = w.sound or function() end
+  -- The enemy that hits a truck bursts into a 12-frame explosion plus a
+  -- particle burst, both added to the object list (enemy_car_object.py:76-79).
+  w.explode = function(self, ex, ey, cx, cy)
+    self.objects[#self.objects + 1] = M.new_explosion(ex, ey)
+    self.objects[#self.objects + 1] = M.new_particles(cx, cy, self.rand)
+  end
+  return w
+end
+
+-- ---- Collision -------------------------------------------------------
+-- object_collision (game.py:763-774), in two halves:
+--
+--   1. if the caller asked for SOLID, walk the level's solid quads in
+--      the buckets the object's y span touches, background first;
+--   2. then always walk the object list for the other constitution
+--      bits, whatever they are.
+--
+-- The order matters for which object the caller sees first, so it is
+-- kept.
+local function masks_collide(a, ax, ay, b, bx, by)
+  if not a or not b then
+    return false
+  end
+  return X.do_masks_collide(a, ax, ay, b, bx, by)
+end
+M.masks_collide = masks_collide
+
+function M.object_collision(world, xoffs, yoffs, obj, constitution)
+  if (constitution & C.CONSTITUTION_SOLID) ~= 0 then
+    local L = world.map
+    local own = object_rect(obj) and rect_mask(object_rect(obj))
+    if L and own then
+      local y0 = obj.y + yoffs
+      -- The offset belongs to `obj`, not to what it is tested against:
+      -- the original calls other.collision(xoffs, yoffs, obj), and that
+      -- method puts the offset on its `other` argument, which is obj
+      -- (object.py:47). Getting this backwards makes the gap scan look
+      -- for road in the wrong direction.
+      local ax = obj.draw_x + xoffs
+      local ay = obj.draw_y + yoffs
+      local hit = MAP.each_solid(L, y0, y0 + get_dy(obj),
+        function(qx, qy, r)
+          return masks_collide(world.solid[r], qx, qy, own, ax, ay)
+        end)
+      if hit then
+        return world.solid_rect
+      end
+    end
+  end
+  for i = 1, #world.objects do
+    local other = world.objects[i]
+    if other ~= obj and (other.constitution & constitution) ~= 0 then
+      local a = object_rect(other) and rect_mask(object_rect(other))
+      local b = object_rect(obj) and rect_mask(object_rect(obj))
+      if masks_collide(a, other.draw_x, other.draw_y, b,
+        obj.draw_x + xoffs, obj.draw_y + yoffs) then
+        return other
+      end
+    end
+  end
+  return nil
+end
+
+-- ---- The draw pass ------------------------------------------------
+-- CObject.draw() copies x into draw_x, and collision reads draw_x
+-- (object.py:34-38, 47). So a tick collides against the position the
+-- object had when it was last *drawn*, which is one tick behind where it
+-- is now. Getting this wrong makes an enemy steer by a stale position and
+-- drift off the road, so it is an explicit step rather than something the
+-- renderer happens to do.
+--
+-- The original does this inside its draw loop. The port's render loop runs
+-- at 60 Hz on top of the 37 Hz simulation, so doing it there would make
+-- the collision input depend on the frame rate. Instead it is called once
+-- per simulation tick, after everything has moved.
+function M.sync_draw(world)
+  for i = 1, #world.objects do
+    local o = world.objects[i]
+    o.draw_x, o.draw_y = o.x, o.y
+  end
+  for i = 1, #world.players do
+    local p = world.players[i]
+    p.draw_x, p.draw_y = p.x, p.y
+  end
+end
+
+-- ---- The distance helpers (game.py:851-891) --------------------------
+function M.min_distance_to_players(world, y)
+  local best = C.PLAYING_WINDOW * 2
+  for i = 1, #world.players do
+    local d = math.abs(world.players[i].y - y)
+    if best > d then
+      best = d
+    end
+  end
+  return best
+end
+
+function M.min_distance_to_car(world, y)
+  local best = C.PLAYING_WINDOW * 2
+  for i = 1, #world.objects do
+    local d = math.abs(world.objects[i].y - y)
+    if best > d then
+      best = d
+    end
+  end
+  return best
+end
+
+function M.find_closest_player(world, x, y)
+  local closest = nil
+  local best = 0
+  for i = 1, #world.players do
+    local p = world.players[i]
+    local d = math.abs(p.y - y) + math.abs(p.x - x)
+    if closest == nil or d < best then
+      closest = p
+      best = d
+    end
+  end
+  return closest
+end
+
+-- ---- Behaviour -------------------------------------------------------
+-- car_collision (object.py:105-106): remember who hit us, so the next
+-- tick can slide away from it. The original stores the object itself and
+-- reads its position and speed next tick.
+local function car_collision(o, other)
+  o.last_collision = other
+end
+M.car_collision = car_collision
+
+-- The border-following block every moving enemy shares
+-- (enemy_car_object.py:50-72). An enemy is given a distance to keep from
+-- one edge of the road; it probes outward in 8 px steps until a solid
+-- quad stops it, then steers to hold that distance. `hs` is the kind's
+-- horizontal speed, which differs between the slow and fast cars.
+--
+-- Probing rather than remembering is what makes the enemies follow a
+-- curving road: the distance is recomputed from the level's actual
+-- geometry every tick.
+local function follow_border(world, o, hs)
+  local distance = -1
+  local step = 0
+  local limit = o.distance_to_border + 8
+  while distance == -1 and step <= limit do
+    local hit
+    if o.following_right_border then
+      hit = M.object_collision(world, step, 0, o, C.CONSTITUTION_SOLID)
+    else
+      hit = M.object_collision(world, -step, 0, o, C.CONSTITUTION_SOLID)
+    end
+    if hit then
+      distance = step - 8
+    end
+    step = step + 8
+  end
+  if distance == -1 then
+    distance = o.distance_to_border + 8
+  end
+  if o.following_right_border then
+    if distance <= o.distance_to_border - 8 then return -hs end
+    if distance >= o.distance_to_border + 8 then return hs end
+  else
+    if distance <= o.distance_to_border - 8 then return hs end
+    if distance >= o.distance_to_border + 8 then return -hs end
+  end
+  return 0
+end
+
+-- The shared body of CEnemyCarObject.cycle (enemy_car_object.py:21-89),
+-- minus the part each subclass overrides. `speed` and `hs` are the
+-- kind's own constants, and `car_check` says whether to look for a car
+-- to trade paint with - the fast car does, the truck does not.
+--
+-- Returns false when the enemy has fallen far enough behind to be
+-- dropped (the original's `return False`), and true to keep it.
+local function step_enemy_base(world, o, speed, hs, car_check)
+  advance(o)
+
+  if o.state_timmer > 0 then
+    o.state_timmer = o.state_timmer - 1
+  end
+  if o.state == 0 and o.state_timmer == 0 then
+    o.state = 1
+  end
+
+  if o.last_collision then
+    local other = o.last_collision
+    o.slide_direction = (other.x < o.x) and 1 or -1
+    o.slide_speed = math.min(other.y_speed or 0, o.y_speed)
+    o.slide_timmer = 8
+    o.last_collision = nil
+  end
+
+  if o.state ~= 0 then
+    o.y_speed = -speed
+    o.x_speed = 0
+    if M.object_collision(world, 8, 0, o, C.CONSTITUTION_SOLID) then
+      o.x_speed = -hs
+      o.slide_timmer = 0
+    elseif M.object_collision(world, -8, 0, o, C.CONSTITUTION_SOLID) then
+      o.x_speed = hs
+      o.slide_timmer = 0
+    end
+
+    if o.slide_timmer > 0 then
+      o.slide_timmer = o.slide_timmer - 1
+      o.x_speed = (o.slide_direction == 1) and hs or -hs
+      o.y_speed = o.slide_speed
+    end
+
+    if o.x_speed == 0 and o.distance_to_border ~= -1 then
+      o.x_speed = follow_border(world, o, hs)
+    end
+
+    -- A solid that is also a car is the truck: hitting it destroys the
+    -- enemy. A wall answers CONSTITUTION_NONE here, so only the truck
+    -- does this (enemy_car_object.py:74-80).
+    local other = M.object_collision(world, 0, 0, o, C.CONSTITUTION_SOLID)
+    if other and (other.constitution & C.CONSTITUTION_CAR) ~= 0 then
+      local cx = o.x + get_dx(o) // 2
+      local cy = o.y + get_dy(o) // 2
+      world:explode(o.x - 16, o.y - 32, cx, cy)
+      return false
+    end
+
+    if car_check then
+      other = M.object_collision(world, 0, 0, o, C.CONSTITUTION_CAR)
+      if other then
+        car_collision(other, o)
+        car_collision(o, other)
+      end
+    end
+  else
+    o.y_speed = 0
+  end
+
+  return M.min_distance_to_players(world, o.y) <= C.PLAYING_WINDOW
+end
+
+-- CEnemyNormalCarObject has no cycle of its own: the base body is the
+-- whole of its behaviour.
+local function step_normal(world, o)
+  return step_enemy_base(world, o, C.ENEMY_SPEED, C.ENEMY_HSPEED, true)
+end
+
+-- CEnemyRacerCarObject (enemy_racer_car_object.py): the base body, plus a
+-- one-shot sound when it closes to within 48 px of a player.
+local function step_racer(world, o)
+  local ret = step_enemy_base(world, o, C.ENEMY_SPEED, C.ENEMY_HSPEED, true)
+  if not o.advanced and M.min_distance_to_players(world, o.y) < 48
+     and o.y_speed ~= 0 then
+    o.advanced = true
+    world:sound("caradvance")
+  end
+  return ret
+end
+
+-- CEnemySlidderCarObject (enemy_slidder_car_object.py): once within 192
+-- px, shift its target distance to the border by 40 px, toward or away
+-- from the nearest player. `distance_to_border` is what the base body's
+-- border-following block steers by, so the slide is a change of target
+-- rather than a push.
+local function step_slidder(world, o)
+  local ret = step_enemy_base(world, o, C.ENEMY_SPEED, C.ENEMY_HSPEED, true)
+  if o.state == 1 and M.min_distance_to_players(world, o.y) < 192 then
+    local p = M.find_closest_player(world, o.x, o.y)
+    if p then
+      if o.x > p.x then
+        o.distance_to_border = o.distance_to_border
+          + (o.following_right_border and 40 or -40)
+      else
+        o.distance_to_border = o.distance_to_border
+          + (o.following_right_border and -40 or 40)
+      end
+      if o.distance_to_border < 0 then
+        o.distance_to_border = o.distance_to_border + 80
+      end
+    end
+    o.state = 2
+  end
+  return ret
+end
+
+-- CEnemyTruckObject (enemy_truck_object.py): slower to notice, and it
+-- does not collide with cars - it *is* solid, so the player breaks on it.
+-- Its own body, not the base one: no slide, no explosion, no car check.
+local function step_truck(world, o)
+  advance(o)
+
+  if o.state_timmer > 0 then
+    o.state_timmer = o.state_timmer - 1
+  end
+  if o.state == 0 and o.state_timmer == 0 then
+    o.state = 1
+  end
+
+  if o.state ~= 0 then
+    o.y_speed = -C.ENEMY_SPEED
+    o.x_speed = 0
+    if M.object_collision(world, 8, 0, o, C.CONSTITUTION_SOLID) then
+      o.x_speed = -C.ENEMY_HSPEED
+    elseif M.object_collision(world, -8, 0, o, C.CONSTITUTION_SOLID) then
+      o.x_speed = C.ENEMY_HSPEED
+    end
+    if o.x_speed == 0 and o.distance_to_border ~= -1 then
+      o.x_speed = follow_border(world, o, C.ENEMY_HSPEED)
+    end
+  else
+    o.y_speed = 0
+  end
+
+  if M.min_distance_to_players(world, o.y) > C.PLAYING_WINDOW then
+    return false
+  end
+
+  if not o.advanced and M.min_distance_to_players(world, o.y) < 48
+     and o.y_speed ~= 0 then
+    o.advanced = true
+    -- the original plays this only one time in three (randrange(3) == 0)
+    if world.rand(3) == 1 then
+      world:sound("truck")
+    end
+  end
+  return true
+end
+
+-- CEnemyFastCarObject (enemy_fast_car_object.py): faster than the
+-- player's top speed, and it looks 32 and 64 px ahead for a car to
+-- dodge - the probes are offset upward because it is closing on what it
+-- sees. It does not use the base body: it has no slide_speed.
+local function step_fast(world, o)
+  advance(o)
+
+  if o.state_timmer > 0 then
+    o.state_timmer = o.state_timmer - 1
+  end
+  if o.state == 0 and o.state_timmer == 0 then
+    o.state = 1
+  end
+
+  if o.last_collision then
+    o.slide_direction = (o.last_collision.x < o.x) and 1 or -1
+    o.slide_timmer = 8
+    o.last_collision = nil
+  end
+
+  if o.state ~= 0 then
+    o.y_speed = -C.FENEMY_SPEED
+    o.x_speed = 0
+    if M.object_collision(world, 8, -32, o, C.CONSTITUTION_SOLID) then
+      o.x_speed = -C.FENEMY_HSPEED
+      o.slide_timmer = 0
+    elseif M.object_collision(world, -8, -32, o, C.CONSTITUTION_SOLID) then
+      o.x_speed = C.FENEMY_HSPEED
+      o.slide_timmer = 0
+    end
+
+    if o.slide_timmer > 0 then
+      o.slide_timmer = o.slide_timmer - 1
+      o.x_speed = (o.slide_direction == 1) and C.FENEMY_HSPEED
+        or -C.FENEMY_HSPEED
+    end
+
+    if o.x_speed == 0 then
+      local function probe(dx)
+        return M.object_collision(world, dx, -64, o, C.CONSTITUTION_CAR)
+          or M.object_collision(world, dx, -32, o, C.CONSTITUTION_CAR)
+          or M.object_collision(world, dx, 0, o, C.CONSTITUTION_CAR)
+      end
+      if probe(16) then
+        o.x_speed = -C.FENEMY_HSPEED
+        o.slide_timmer = 0
+      elseif probe(-16) then
+        o.x_speed = C.FENEMY_HSPEED
+        o.slide_timmer = 0
+      end
+    end
+
+    if o.x_speed == 0 and o.distance_to_border ~= -1 then
+      o.x_speed = follow_border(world, o, C.FENEMY_HSPEED)
+    end
+
+    local other = M.object_collision(world, 0, 0, o, C.CONSTITUTION_CAR)
+    if other then
+      car_collision(other, o)
+      car_collision(o, other)
+    end
+  else
+    o.y_speed = 0
+  end
+
+  return M.min_distance_to_players(world, o.y) <= C.PLAYING_WINDOW
+end
+
+-- CFuelObject (fuel_object.py:17-41): drifts down the road at enemy speed
+-- and bounces off the edges, with a wider 16 px probe than the cars use.
+local function step_fuel(world, o)
+  advance(o)
+  o.y_speed = -C.ENEMY_SPEED
+  o.x_speed = 0
+  if M.object_collision(world, 16, 0, o, C.CONSTITUTION_SOLID) then
+    o.x_speed = -C.ENEMY_HSPEED
+  elseif M.object_collision(world, -16, 0, o, C.CONSTITUTION_SOLID) then
+    o.x_speed = C.ENEMY_HSPEED
+  end
+  return M.min_distance_to_players(world, o.y) <= C.PLAYING_WINDOW
+end
+
+-- CExplosionObject (explosion_object.py:17-20): one frame every other
+-- tick, gone once the frames run out.
+local function step_explosion(world, o)
+  o.timmer = o.timmer + 1
+  o.tile_index = o.timmer // 2
+  return o.tile_index < o.ntiles
+end
+
+-- CParticleExplosion (particle_explosion_object.py:51-66): air drag, a
+-- little upward drift, and a life that counts down.
+local function step_particles(world, o)
+  local alive = false
+  for i = 1, #o.particles do
+    local p = o.particles[i]
+    if p.life > 0 then
+      p.fx = p.fx + p.vx
+      p.fy = p.fy + p.vy
+      p.vx = p.vx * 0.92
+      p.vy = p.vy * 0.92
+      p.vy = p.vy - 0.08
+      p.life = p.life - 1
+      if p.life > 0 then
+        alive = true
+      end
+    end
+  end
+  return alive
+end
+
+local STEPPERS = {
+  normal    = step_normal,
+  racer     = step_racer,
+  slidder   = step_slidder,
+  truck     = step_truck,
+  fast      = step_fast,
+  fuel      = step_fuel,
+  explosion = step_explosion,
+  particles = step_particles,
+}
+
+-- M.step advances one object and answers false when it should be removed
+-- (the original's cycle() return value). A plain obstacle never moves and
+-- never dies, which is CObject.cycle's `return True`.
+function M.step(world, o)
+  local fn = STEPPERS[o.kind]
+  if not fn then
+    return true
+  end
+  return fn(world, o)
+end
+
+-- ---- Finding a gap in the road ---------------------------------------
+-- add_enemy_car and add_obstacle both look for a clear stretch by sliding
+-- the candidate across the road in 4 px steps and watching for a solid
+-- (game.py:792-805, 832-844). A gap starts where the object stops
+-- colliding and ends where it starts again; the object then goes in a
+-- random spot inside it, at least 8 px from either edge.
+--
+-- The scan is the original's, including its quirks: `left` stays 0 and
+-- `right` stays dx until the first transition, so a road that is clear
+-- edge to edge fails the `left == 0` test and nothing is spawned.
+local function find_gap(world, obj, constitution)
+  local left, right = 0, world.dx
+  local last_coll = false
+  local state = 0
+  for i = 0, world.dx - 1, 4 do
+    local coll = M.object_collision(world, i, 0, obj, constitution) ~= nil
+    if state == 0 and last_coll and not coll then
+      left = i
+      state = 1
+    end
+    if state == 1 and not last_coll and coll then
+      right = i - 4
+      state = 2
+    end
+    last_coll = coll
+  end
+  return left, right
+end
+
+-- add_enemy_car (game.py:776-820). `enemy_type` is the pattern value:
+-- 0 normal, 1 racer, 2 slidder, 3 truck, 4 fuel, 5 fast car.
+--
+-- The enemy kinds remember which edge they follow and how far from it,
+-- so the border-following block has a target. The fuel can does not: it
+-- just drifts and bounces.
+function M.add_enemy_car(world, enemy_type, y)
+  local obj
+  if enemy_type == 4 then
+    obj = M.new_fuel(0, y)
+  else
+    obj = M.new_enemy(enemy_type, 0, y, 0)
+  end
+  if not obj then
+    return nil
+  end
+
+  local left, right = find_gap(world, obj, C.CONSTITUTION_SOLID
+    | C.CONSTITUTION_CAR)
+  if left == 0 or right == world.dx or left > right then
+    return nil
+  end
+
+  if enemy_type == 0 or enemy_type == 1 or enemy_type == 2
+     or enemy_type == 5 then
+    obj.x = left + 8 + world.rand(right - left - 16) - 1
+    if math.abs(obj.x - left) < math.abs(obj.x - right) then
+      obj.following_right_border = false
+      obj.distance_to_border = obj.x - left
+    else
+      obj.following_right_border = true
+      obj.distance_to_border = right - obj.x
+    end
+  elseif enemy_type == 3 then
+    obj.x = left + 8 + world.rand(right - left - 16) - 1
+  elseif enemy_type == 4 then
+    obj.x = (left + right) // 2
+  end
+
+  -- The original's Insert() puts a new object at the head of the list;
+  -- Add() appends. Spawned cars use Insert, so a new car is stepped
+  -- before the ones already on the road (list.py:99-104).
+  table.insert(world.objects, 1, obj)
+  return obj
+end
+
+-- add_obstacle (game.py:822-849). A narrower gap is refused: the
+-- obstacle needs 80 px of clear road.
+function M.add_obstacle(world, obstacle_type, y)
+  local obj = M.new_obstacle(obstacle_type, 0, y)
+  if not obj then
+    return nil
+  end
+  local left, right = find_gap(world, obj, C.CONSTITUTION_SOLID)
+  if (right - left) < 80 then
+    return nil
+  end
+  obj.x = left + 8 + world.rand(right - left - 16) - 1
+  table.insert(world.objects, 1, obj)
+  return obj
+end
+
+-- ---- The traffic pattern ---------------------------------------------
+-- _spawn_race_objects (game.py:893-941). Each level has a fixed list of
+-- what appears next; a -1 means "the number after it is where to carry
+-- on from", which is how the original loops a list that is shorter than
+-- a level. The values are enemy types: 0 normal, 1 racer, 2 slidder,
+-- 3 truck, 4 fuel, 5 fast car.
+--
+-- These tables are the original's, transcribed. They are the level's
+-- character: level 1 is nearly all ordinary cars, level 6 is traffic
+-- with trucks and slidders in it.
+M.PATTERNS = {
+  [1] = { 0, 1, 0, 0, 0, 4, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 1, 0, 4, 0,
+          0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, -1, 6 },
+  [2] = { 0, 1, 0, 2, 0, 0, 0, 4, 0, 0, 2, 2, 0, 2, 0, 0, 0, 2, 0, 4, 2,
+          2, 2, 0, 0, 0, 1, 0, 1, 0, 0, 0, 4, -1, 8 },
+  [3] = { 0, 2, 0, 1, 2, 2, 0, 4, 3, 0, 0, 0, 0, 1, 3, 0, 0, 2, 0, 0, 4,
+          0, 2, 0, 1, 3, 0, 0, 1, 0, 2, 0, 1, 2, 2, 0, 4, -1, 8 },
+  [4] = { 0, 1, 3, 0, 0, 2, 0, 4, 3, 0, 0, 1, 3, 0, 0, 2, 3, 0, 0, 4, 3,
+          0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 1, 3, 0, 0, 2, 0, 4, -1, 8 },
+  [5] = { 3, 0, 0, 1, 2, 2, 2, 2, 0, 4, 2, 0, 2, 0, 1, 2, 2, 3, 0, 0, 1,
+          3, 0, 2, 2, 3, 0, 0, 1, 2, 2, 2, 2, 0, 4, -1, 10 },
+  [6] = { 0, 0, 0, 2, 2, 2, 0, 2, 2, 2, 0, 4, 3, 0, 0, 2, 2, 2, 0, 1, 3,
+          0, 2, 2, 3, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 2, 2, 2, 0, -1, 10 },
+}
+
+-- OBSTACLE_CHANCE / OBSTACLE_OIL / OBSTACLE_WATER / FASTCAR_CHANCE, all
+-- [game_mode][level-1] (constants.py:104-137). A -1 switches the whole
+-- thing off for that mode and level.
+M.OBSTACLE_CHANCE = {
+  { -1, -1, 25, 20, 18, 15 },
+  { 50, 25, 20, 18, 15, 12 },
+  { 50, 25, 20, 18, 15, 12 },
+  { 50, 25, 20, 18, 15, 12 },
+}
+M.OBSTACLE_OIL = {
+  { 50, 50, 50, 50, 50, 50 },
+  { 50, 50, 48, 47, 45, 44 },
+  { 48, 47, 45, 43, 42, 40 },
+  { 48, 47, 45, 43, 42, 40 },
+}
+M.OBSTACLE_WATER = {
+  { 50, 50, 50, 50, 50, 50 },
+  { 50, 50, 47, 46, 45, 44 },
+  { 47, 46, 45, 42, 41, 40 },
+  { 47, 46, 45, 42, 41, 40 },
+}
+M.FASTCAR_CHANCE = {
+  { -1, -1, -1, -1, -1, -1 },
+  { -1, -1, 25, 23, 20, 18 },
+  { 40, 37, 35, 33, 30, 25 },
+  { 40, 37, 35, 33, 30, 25 },
+}
+
+-- The per-player traffic counters, mirroring focusing_next_car and
+-- focusing_next_car_index. They live in the world because they are the
+-- level's, not one player's.
+--
+-- next_car_index counts in the pattern table the way the original's does:
+-- a 0-based index, so 0 means "the first entry". next_car is a countdown
+-- in ticks.
+function M.new_traffic()
+  return { next_car = {}, next_car_index = {}, fastcar_counter = 0 }
+end
+
+-- Register one more player's counters, as game.py:195-196 does when a
+-- player joins.
+function M.add_traffic_player(traffic, interval)
+  local n = #traffic.next_car + 1
+  traffic.next_car[n] = interval or C.CAR_INTERVAL
+  traffic.next_car_index[n] = 0
+end
+
+-- One tick of _spawn_race_objects. `players` is the list of focusing
+-- cars; the counters are indexed to match it. Called every tick, so the
+-- per-player countdown ticks down whether or not a car is due.
+--
+-- The order of the rolls matters, because they all draw from the one
+-- seeded rng: a replay depends on it.
+function M.spawn_race_objects(world, traffic, players, level, game_mode)
+  local interval = world.car_interval or C.CAR_INTERVAL
+  local pattern = M.PATTERNS[level]
+  if not pattern then
+    return
+  end
+  local chance = M.OBSTACLE_CHANCE[game_mode + 1]
+    and M.OBSTACLE_CHANCE[game_mode + 1][level]
+  local oil = M.OBSTACLE_OIL[game_mode + 1]
+    and M.OBSTACLE_OIL[game_mode + 1][level]
+  local water = M.OBSTACLE_WATER[game_mode + 1]
+    and M.OBSTACLE_WATER[game_mode + 1][level]
+  local fast_chance = M.FASTCAR_CHANCE[game_mode + 1]
+    and M.FASTCAR_CHANCE[game_mode + 1][level]
+
+  for index = 1, #players do
+    local obj = players[index]
+    -- going faster than 80% of top speed brings the next car sooner
+    if (-obj.y_speed) > 0.8 * C.MAX_SPEED then
+      traffic.next_car[index] = traffic.next_car[index] - 1
+    end
+    if traffic.next_car[index] <= 0 then
+      local new_car_y = obj.y - C.CAR_APPEARING_OFFSET
+      -- only spawn in front of the leading player, and only into a gap
+      local leading = true
+      for i = 1, #players do
+        if players[i].y < obj.y then
+          leading = false
+        end
+      end
+      local far_from_others = true
+      for i = 1, #players do
+        if players[i] ~= obj
+           and math.abs(players[i].y - new_car_y) <= C.PLAYING_WINDOW then
+          far_from_others = false
+        end
+      end
+      if (leading or far_from_others)
+         and M.min_distance_to_car(world, new_car_y) > 64 then
+        local i = traffic.next_car_index[index]
+        if pattern[i + 1] == -1 then
+          -- the -1 says "loop back to this index" (game.py:912-913)
+          i = pattern[i + 2]
+        end
+        M.add_enemy_car(world, pattern[i + 1], new_car_y)
+        traffic.next_car_index[index] = i + 1
+
+        if chance and chance ~= -1 and world.rand(chance) == 1 then
+          local roll = world.rand(100) - 1
+          if roll < oil then
+            M.add_obstacle(world, 0, new_car_y)
+          else
+            roll = roll - oil
+            if roll < water then
+              M.add_obstacle(world, 1, new_car_y)
+            else
+              M.add_obstacle(world, 2, new_car_y)
+            end
+          end
+        end
+
+        traffic.fastcar_counter = traffic.fastcar_counter + 1
+        if fast_chance and fast_chance ~= -1
+           and traffic.fastcar_counter > fast_chance then
+          traffic.fastcar_counter = 0
+          M.add_enemy_car(world, 5, obj.y + 128)
+        end
+
+        if interval == 12 or interval == 16 then
+          traffic.next_car[index] = interval + world.rand(16) - 1 - 8
+        else
+          traffic.next_car[index] = interval
+        end
+      end
+    end
+  end
+end
+
+return M

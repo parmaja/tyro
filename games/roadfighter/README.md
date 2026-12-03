@@ -53,6 +53,8 @@ always means a simulation tick, never a drawn frame.
 | `rf_const.tyro` | every number, copied name-for-name from the original's `source/constants.py` |
 | `rf_input.tyro` | key bindings, press edges, "any key", key names, and scripted input for replays |
 | `rf_states.tyro` | the state machine — **no drawing**, so it can be tested headlessly and replayed |
+| `rf_objects.tyro` | the world: object kinds, the five enemy behaviours, the spawner, pattern and chance tables |
+| `rf_collide.tyro` | per-pixel collision masks, read out of the tile sheets as run-lists |
 | `rf_map.tyro` | level loading, culling, and the per-layer draw through the canvas queue |
 | `make_assets.lua` | bakes the original `.mg2` maps into `maps/levelN.lua` |
 | `roadmap.md` | the port plan: measurements, engine gaps, phases, decisions |
@@ -76,7 +78,7 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 1 | skeleton + splash: state machine, every state drawn, menu, seeds | **done** |
 | 2 | map data + level rendering — all six levels pixel-exact | **done** |
 | 3 | the player car: physics, all 7 states, sprites, scoreboard, tyre marks | **done** |
-| 4 | enemies, fuel, collisions | |
+| 4 | enemies, fuel, collisions | **done** |
 | 5 | the rest: two players, options, replay | |
 
 The level renderer is not a placeholder: all six maps are baked from the

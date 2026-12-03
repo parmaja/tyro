@@ -138,8 +138,8 @@ local function parse_mg2(text)
 
   -- 256 banks of tile records. Only the banks a level actually uses hold
   -- anything, but the stream always carries all 256. A record is
-  -- {file, sx, sy, w, h, mask, collision} and only the rect matters for
-  -- drawing: collision masks are Phase 4's problem.
+  -- {file, sx, sy, w, h, solid} where `solid` is true when the .mg2's
+  -- collision mask type is 2 (source/game.py:load_map).
   local banks = {}
   for bank = 0, 255 do
     S.next()                    -- the bank's own name
@@ -148,12 +148,14 @@ local function parse_mg2(text)
     for i = 1, n_tiles do
       local file = S.next()
       local sx, sy, w, h = S.int(), S.int(), S.int(), S.int()
-      S.skip(2)                 -- mask type, collision mask type
+      S.skip(1)                 -- mask type
+      local collision_mask_type = S.int()
       local idx = source_index[file]
       if not idx then
         error("tile names a source that TILE_SOURCES never listed: " .. file)
       end
-      list[i] = { file = idx, sx = sx, sy = sy, w = w, h = h }
+      list[i] = { file = idx, sx = sx, sy = sy, w = w, h = h,
+                  solid = collision_mask_type == 2 }
     end
     banks[bank] = list
   end
@@ -284,8 +286,11 @@ local function bake_level(level, path)
   -- the output is stable across runs (a diff between two bakes is empty).
   local rects, rect_index = {}, {}
   local function rect_id(tile)
+    -- `solid` is part of the key: the same rectangle can be named by a solid
+    -- tile in one bank and a plain one in another, and only the solid copy
+    -- carries a collision mask.
     local key = tile.file .. ":" .. tile.sx .. ":" .. tile.sy .. ":" ..
-      tile.w .. ":" .. tile.h
+      tile.w .. ":" .. tile.h .. (tile.solid and ":s" or "")
     local id = rect_index[key]
     if id then
       return id
@@ -295,8 +300,13 @@ local function bake_level(level, path)
     -- original relies on (source/tile.py:42-44): the same rectangle
     -- repeated at (x + w, y) holds the tile's silhouette. Baking the
     -- corner here saves the draw loop a subtraction per quad.
+    --
+    -- The eighth field marks a solid tile. The mask PIXELS are not baked:
+    -- they live in the sheet's third column, and rf_collide reads them from
+    -- the PNG at load time with images.pixels. That keeps a level file to
+    -- the rects it names instead of thousands of mask numbers.
     rects[id] = { tile.sx, tile.sy, tile.w, tile.h, tile.file,
-                  tile.sx + tile.w, tile.sy }
+                  tile.sx + tile.w, tile.sy, tile.solid or nil }
     rect_index[key] = id
     return id
   end
@@ -407,13 +417,16 @@ local function emit_level(level, baked)
   end
   add("  },\n\n")
 
-  add("  -- {sx, sy, w, h, file, mx, my} - the distinct rectangles, shared by\n")
-  add("  -- every quad. (mx, my) is the tile's mask: the same rectangle sits\n")
-  add("  -- beside the picture and its greyscale is the tile's alpha.\n")
+  add("  -- {sx, sy, w, h, file, mx, my [, solid]} - the distinct rectangles,\n")
+  add("  -- shared by every quad. (mx, my) is the tile's mask: the same rectangle\n")
+  add("  -- sits beside the picture and its greyscale is the tile's alpha. The\n")
+  add("  -- optional `solid` marks a tile that blocks: its collision mask lives in\n")
+  add("  -- the sheet's third column, and rf_collide reads it from the PNG.\n")
   add("  rects = {\n")
   for i, r in ipairs(baked.rects) do
     add("    {" .. r[1] .. "," .. r[2] .. "," .. r[3] .. "," .. r[4] .. "," ..
-      r[5] .. "," .. r[6] .. "," .. r[7] .. "},\n")
+      r[5] .. "," .. r[6] .. "," .. r[7] ..
+      (r[8] and ",true" or "") .. "},\n")
   end
   add("  },\n\n")
 

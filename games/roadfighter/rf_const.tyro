@@ -96,9 +96,36 @@ M.BRAKE_RATE        = 16
 M.BRAKE_RATE_NO_FUEL = 64
 M.MAX_HSPEED   = 768
 M.BOUNCE_HSPEED = 880
+-- These three are *overwritten* by init_game for every match
+-- (game.py:323-345), so the values here are only the pre-init defaults
+-- from constants.py:74-76. apply_mode below does the overwrite.
 M.MAX_FUEL     = 2048
 M.FUEL_RECHARGE = 384
 M.FUEL_LOSS    = 256
+
+-- Per-mode fuel, from game.py:323-345. Indexed by game_mode + 1, because
+-- the port's tables are 1-based. The original assigns these unconditionally
+-- - mode 0 included - and then scales all three by the fuel factor, which
+-- the menu uses to make later levels tighter.
+M.MODE_FUEL = {
+  [1] = { fuel = 2500, recharge = 400, loss = 225, interval = 38 },  -- mode 0
+  [2] = { fuel = 1800, recharge = 300, loss = 150, interval = 24 },  -- mode 1
+  [3] = { fuel = 1300, recharge = 275, loss =  75, interval = 16 },  -- mode 2
+  [4] = { fuel = 1250, recharge = 200, loss = 100, interval = 12 },  -- mode 3
+}
+
+-- Apply a mode's fuel budget, the way CGame.init_game does. Python mutates
+-- its constants module, so the change is global there; mirroring that keeps
+-- every reader of C.MAX_FUEL in step without threading a table through.
+function M.apply_mode(mode, fuel_factor)
+  local m = M.MODE_FUEL[(mode or 0) + 1] or M.MODE_FUEL[1]
+  local f = fuel_factor or 1.0
+  -- int() truncates toward zero, and every factor here is positive
+  M.MAX_FUEL      = math.floor(m.fuel * f)
+  M.FUEL_RECHARGE = math.floor(m.recharge * f)
+  M.FUEL_LOSS     = math.floor(m.loss * f)
+  M.CAR_INTERVAL  = m.interval
+end
 
 M.ENEMY_SPEED  = 13 * 256     -- 13 << 8
 M.ENEMY_HSPEED = 416

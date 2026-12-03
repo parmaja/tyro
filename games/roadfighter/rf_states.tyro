@@ -15,6 +15,7 @@
 
 local C = require("rf_const")
 local K = require("rf_input")
+local O = require("rf_objects")
 
 -- Python's int() on a float truncates toward zero; Lua's math.floor rounds
 -- down. Every place the port converts a computed float back to the fixed
@@ -50,7 +51,7 @@ M.MENU_PAGES = {
 -- pile of upvalues. `state` is the id from C.*_STATE; `ticks` is the
 -- Python's state_timmer (ticks spent in the current state).
 function M.new(seed, hi)
-  return {
+  local G = {
     state = C.PRESENTATION_STATE,
     ticks = 0,
     prev = C.PRESENTATION_STATE,
@@ -78,6 +79,23 @@ function M.new(seed, hi)
     score = 0,
     hi = hi or 0,
     fuel = C.MAX_FUEL,
+    -- The menu raises this on later levels to tighten the fuel budget;
+    -- apply_mode multiplies it into the three fuel constants
+    -- (game.py:343-345).
+    fuel_factor = 1.0,
+
+    -- the road's contents: the world (level, masks, objects) is built by
+    -- set_level once a map is loaded, because rf_states must not touch the
+    -- disk. Everything here is nil until then, and the simulation runs
+    -- fine without it - a probe can step the car with physics alone.
+    world = nil,
+    traffic = nil,
+    to_delete = {},
+
+    -- Sounds the simulation asked for this tick, as names ("crash",
+    -- "takefuel", ...). The game layer drains this and plays them; keeping
+    -- it as data is what lets a replay run headless.
+    sound_events = {},
 
     -- a log of every state change, so a probe (and a replay) can assert
     -- the exact sequence without reaching into the internals
@@ -88,6 +106,64 @@ function M.new(seed, hi)
     -- a headless probe has no reason to accumulate them.
     tyre_marks = nil,
   }
+  -- The behaviours in rf_objects call world.sound(name); this is the one
+  -- place the simulation is allowed to talk to the speaker, and it only
+  -- writes down what happened.
+  G.sound = function(name)
+    G.sound_events[#G.sound_events + 1] = name
+  end
+  return G
+end
+
+-- Attach a loaded level to a game, building the world and the traffic
+-- counters. Called by the game layer once the map module is in memory
+-- (roadfighter.tyro's ensure_level), and by a probe that wants objects.
+--
+-- The player's car becomes the world's first focusing object, which is
+-- what every distance test in rf_objects measures against.
+function M.set_level(G, L)
+  local world, err = O.new_world(L, G.rand)
+  if not world then
+    return nil, err
+  end
+  world.sound = G.sound
+  world.car_interval = C.CAR_INTERVAL
+  G.world = world
+  G.traffic = O.new_traffic()
+  O.add_traffic_player(G.traffic, C.CAR_INTERVAL)
+  if G.car then
+    M.register_player(G, G.car)
+  end
+  return world
+end
+
+-- Put a car into the world as a focusing object. The car table is the
+-- player's own (rf_states' car); the world only borrows it, so its x/y stay
+-- the single source of truth.
+function M.register_player(G, car)
+  if not G.world then
+    return
+  end
+  car.rect = car.rect or { file = "player1", frames = O.PLAYER_TILES }
+  car.constitution = C.CONSTITUTION_PLAYER | C.CONSTITUTION_CAR
+  car.kind = car.kind or "player"
+  car.draw_x, car.draw_y = car.x, car.y
+  local players = G.world.players
+  for i = 1, #players do
+    if players[i] == car then
+      return
+    end
+  end
+  players[#players + 1] = car
+  -- The player is an object too, so car-vs-car collision sees it
+  -- (game.py:190-192 adds it to both lists).
+  local objects = G.world.objects
+  for i = 1, #objects do
+    if objects[i] == car then
+      return
+    end
+  end
+  objects[#objects + 1] = car
 end
 
 -- Switch tyre marks on or off. The original gates them on
@@ -232,6 +308,9 @@ local function step_menu(G)
         G.players = 1
         G.game_mode = 0
         G.level = 1
+        -- The original sets the fuel budget when it builds the game
+        -- (game.py:323-345), i.e. as the match starts.
+        C.apply_mode(G.game_mode, G.fuel_factor)
         return C.INTERLEVEL_STATE
       elseif G.menu_page == 0 and G.menu_item == 3 then
         return C.QUIT_STATE
@@ -359,28 +438,191 @@ end
 M.tyre_coordinates = tyre_coordinates
 
 -- The car's frame, from its rotation (player_car_object.py:409-414). The
--- sheet has 8 angle frames and 1 explosion frame, and EXPLOSION_TILES = 1
--- keeps the angles off the last one.
+-- sheet has 9 frames - 8 rotations plus the wreck - and
+-- EXPLOSION_TILES = 1 keeps the angles off the last one, so the divisor is
+-- 9 - 1 = 8. Using 8 - 1 here would put 315 degrees on frame 6 instead of 7.
 local function car_tile(car, angle)
   angle = angle % 360
-  return math.floor(angle * (8 - 1) / 360)
+  return math.floor(angle * 8 / 360)
 end
+
+-- The player's collision block (player_car_object.py:244-313). Runs for
+-- every state but EXPLODING and WAITING.
+--
+-- The order is the original's and it is load-bearing: fuel first (so a can
+-- grabbed on the same tick as a crash still counts), then solid, then car,
+-- then oil, then water. Each test is `object_collision(0, 0, ...)`, i.e.
+-- the car's own position, not a probe.
+local function step_car_collisions(G, car)
+  local world = G.world
+
+  -- Fuel freezes at 1 on the last stretch so the car can reach the line,
+  -- and only drains when there is some left and the goal is not reached.
+  if car.goal_reached and G.fuel <= 0 then
+    G.fuel = 1
+  end
+  if G.fuel > 0 and not car.goal_reached then
+    G.fuel = math.max(0, G.fuel - 1)
+    if G.fuel > C.MAX_FUEL then
+      G.fuel = C.MAX_FUEL
+    end
+  end
+
+  if not world then
+    return                      -- a probe with no level: physics only
+  end
+
+  -- A fuel can is worth a recharge and a bonus that grows with the run
+  -- (300 -> 500 -> 800 -> 1000).
+  local obj = O.object_collision(world, 0, 0, car, C.CONSTITUTION_FUEL)
+  if obj then
+    G.fuel = math.min(C.MAX_FUEL, G.fuel + C.FUEL_RECHARGE)
+    G.to_delete[#G.to_delete + 1] = obj
+    car.bonus = car.next_bonus
+    G.score = G.score + car.next_bonus
+    car.bonus_timmer = 64
+    if car.next_bonus == 800 then
+      car.next_bonus = 1000
+    elseif car.next_bonus == 500 then
+      car.next_bonus = 800
+    elseif car.next_bonus == 300 then
+      car.next_bonus = 500
+    end
+    G.sound("takefuel")
+  end
+
+  -- Hitting anything solid: a crash if it is fast enough or if the thing
+  -- is itself a car (the truck), a glancing bounce if only an edge
+  -- touches, and otherwise the car is stopped dead.
+  obj = O.object_collision(world, 0, 0, car, C.CONSTITUTION_SOLID)
+  if obj then
+    if (-car.y_speed) > 0.75 * C.MAX_SPEED
+       or (obj.constitution & C.CONSTITUTION_CAR) ~= 0 then
+      if G.fuel > C.FUEL_LOSS * 2 then
+        G.fuel = G.fuel - C.FUEL_LOSS
+      end
+      car.state = C.CAR_STATE_EXPLODING
+      car.state_timmer = 0
+      car.y_speed = 0
+      car.x_speed = 0
+      G.sound("crash")
+    elseif O.object_collision(world, 8, 0, car, C.CONSTITUTION_SOLID) then
+      car.state_timmer = 0
+      car.state = C.CAR_STATE_BOUNCE_L
+      G.sound("collision")
+    elseif O.object_collision(world, -8, 0, car, C.CONSTITUTION_SOLID) then
+      car.state_timmer = 0
+      car.state = C.CAR_STATE_BOUNCE_R
+      G.sound("collision")
+    else
+      car.state = C.CAR_STATE_EXPLODING
+      car.state_timmer = 0
+      car.y_speed = 0
+      car.x_speed = 0
+      G.sound("crash")
+    end
+  else
+    obj = O.object_collision(world, 0, 0, car, C.CONSTITUTION_CAR)
+    if obj then
+      if not car.last_collision_side then
+        G.sound("collision")
+      end
+      -- Two cars touching remember each other, so both spin away next
+      -- tick (object.py:105-106).
+      O.car_collision(obj, car)
+      O.car_collision(car, obj)
+    else
+      obj = O.object_collision(world, 0, 0, car, C.CONSTITUTION_OIL)
+      if obj and (-car.y_speed) > 0.75 * C.MAX_SPEED then
+        -- Oil only bites at speed; at a crawl it is just a puddle. The
+        -- original marks itself as the collision (player_car_object.py:307),
+        -- which the spin test then reads as "to my left" and spins left.
+        car.last_collision = car
+      else
+        obj = O.object_collision(world, 0, 0, car, C.CONSTITUTION_WATER)
+        if obj and (-car.y_speed) > 0.75 * C.MAX_SPEED then
+          G.sound("water")
+          car.y_speed = -math.floor(0.5 * C.MAX_SPEED)
+        end
+      end
+    end
+  end
+end
+
+-- Where to put the car after it has exploded and come back
+-- (player_car_object.py:441-467). It slides the car to the middle of the
+-- clear stretch it is nearest to, so it does not respawn inside a wall.
+--
+-- The two probes are "is there room 8 px to the right?" and "... to the
+-- left?". If either is clear, the car sweeps that way until it finds a
+-- wall and parks halfway between where it was and the wall. If neither is
+-- clear it is wedged and goes to the middle of the strip.
+local function recenter_after_explosion(G, car)
+  local world = G.world
+  if not world then
+    return
+  end
+  local dx = world.dx
+
+  if not O.object_collision(world, 8, 0, car, C.CONSTITUTION_SOLID) then
+    local found = false
+    local j = dx // 2
+    local offset = 4
+    while offset < dx - car.draw_x do
+      if O.object_collision(world, offset, 0, car, C.CONSTITUTION_SOLID) then
+        j = car.x + offset
+        found = true
+        break
+      end
+      offset = offset + 4
+    end
+    if found then
+      car.x = ((car.draw_x + 4) + (j - 4)) // 2
+    else
+      car.x = (dx // 2) - 16
+    end
+  elseif not O.object_collision(world, -8, 0, car, C.CONSTITUTION_SOLID) then
+    local found = false
+    local j = dx // 2
+    local offset = -4
+    while offset > -car.draw_x do
+      if O.object_collision(world, offset, 0, car, C.CONSTITUTION_SOLID) then
+        j = car.x + offset
+        found = true
+        break
+      end
+      offset = offset - 4
+    end
+    if found then
+      car.x = ((car.draw_x - 4) + (j + 4)) // 2
+    else
+      car.x = (dx // 2) - 16
+    end
+  else
+    car.x = (dx // 2) - 8
+  end
+  car.draw_x, car.draw_y = car.x, car.y
+  car.x_precision = 0
+end
+M.recenter_after_explosion = recenter_after_explosion
 
 local function step_car(G, car, keys)
   local speed_ratio = -car.y_speed / C.MAX_SPEED
 
   -- A collision from the previous tick decides the spin direction: away
-  -- from whatever hit it (player_car_object.py:104-108).
-  if car.last_collision_side then
+  -- from whatever hit it (player_car_object.py:104-108). The original
+  -- compares the other car's x with its own, so an object to the left
+  -- spins it right.
+  if car.last_collision then
     if car.state ~= C.CAR_STATE_EXPLODING then
-      if car.last_collision_side == "left" then
+      if car.last_collision.x < car.x then
         car.state = C.CAR_STATE_SPIN_R
       else
         car.state = C.CAR_STATE_SPIN_L
       end
       car.state_timmer = 0
     end
-    car.last_collision_side = nil
+    car.last_collision = nil
   end
 
   if car.state == C.CAR_STATE_WAITING then
@@ -465,6 +707,16 @@ local function step_car(G, car, keys)
     end
 
   elseif car.state == C.CAR_STATE_EXPLODING then
+    -- The burst is spawned on the first tick of the explosion, not when the
+    -- crash was detected (player_car_object.py:191-196).
+    if car.state_timmer == 0 and G.world then
+      G.world.objects[#G.world.objects + 1] =
+        O.new_explosion(car.x - 16, car.y - 32)
+      local cx = car.x + (car.rect and car.rect.w or 32) // 2
+      local cy = car.y + (car.rect and car.rect.h or 32) // 2
+      G.world.objects[#G.world.objects + 1] =
+        O.new_particles(cx, cy, G.rand)
+    end
     car.rotating_angle = 0
     car.next_bonus = 300
     car.x_speed = 0
@@ -475,7 +727,7 @@ local function step_car(G, car, keys)
       car.blinking_time = C.BLINK_TICKS
       car.tile = 0
       car.state = C.CAR_STATE_DRIVING
-      car.recenter = true             -- roadfighter.tyro does the recentring
+      recenter_after_explosion(G, car)
     end
 
   elseif car.state == C.CAR_STATE_SPIN_R or car.state == C.CAR_STATE_SPIN_L then
@@ -506,13 +758,14 @@ local function step_car(G, car, keys)
 
   -- Fuel: drains only while actually driving, and the original freezes it
   -- at 1 on the last stretch so the car can finish (player_car_object.py:244-250).
+  --
+  -- The collision block below runs for every state but EXPLODING and
+  -- WAITING, and it runs *before* the fuel drain in the original
+  -- (player_car_object.py:244-250): the drain is inside the same
+  -- `state not in (4, 0)` guard as the collisions, so the two are one
+  -- block, and the order inside it matters for a replay.
   if car.state ~= C.CAR_STATE_EXPLODING and car.state ~= C.CAR_STATE_WAITING then
-    if car.goal_reached and G.fuel <= 0 then
-      G.fuel = 1
-    end
-    if G.fuel > 0 and not car.goal_reached then
-      G.fuel = math.max(0, G.fuel - 1)
-    end
+    step_car_collisions(G, car)
   end
 
   if car.blinking_time and car.blinking_time > 0 then
@@ -619,6 +872,17 @@ local function step_playing(G)
       goal_reached = false,
     }
     G.fy = 0.66
+    -- The car must be in the world's object list before anything can hit
+    -- it, and the traffic counters must know how many players there are.
+    if G.world then
+      M.register_player(G, G.car)
+      if not G.traffic then
+        G.traffic = O.new_traffic()
+      end
+      while #G.traffic.next_car < #G.world.players do
+        O.add_traffic_player(G.traffic, G.world.car_interval)
+      end
+    end
   end
 
   local car = G.car
@@ -629,6 +893,53 @@ local function step_playing(G)
   local keys = G.keys or K.DEFAULTS
 
   step_car(G, car, keys)
+
+  -- The rest of the road, in the original's order (game.py:655-672):
+  -- every object cycles, dead ones are queued, then the queue is drained,
+  -- then the traffic spawner runs.
+  local world = G.world
+  if world then
+    -- Every object is stepped against the snapshot the list had at the
+    -- start of the tick, so an object added by a behaviour this tick is
+    -- not stepped until the next one (the original iterates a copy of
+    -- the list, game.py:659).
+    local n = #world.objects
+    for i = 1, n do
+      local obj = world.objects[i]
+      if obj ~= car and not O.step(world, obj) then
+        G.to_delete[#G.to_delete + 1] = obj
+      end
+    end
+
+    if #G.to_delete > 0 then
+      -- The original's DeleteElement walks the list and removes by
+      -- identity; a set is the cheap equivalent, since the queue holds
+      -- object references.
+      local dead = {}
+      for i = 1, #G.to_delete do
+        dead[G.to_delete[i]] = true
+      end
+      local kept = {}
+      for i = 1, #world.objects do
+        if not dead[world.objects[i]] then
+          kept[#kept + 1] = world.objects[i]
+        end
+      end
+      world.objects = kept
+      G.to_delete = {}
+    end
+
+    if G.traffic and #world.players > 0 then
+      O.spawn_race_objects(world, G.traffic, world.players, G.level, G.game_mode)
+    end
+
+    -- CObject.draw() copies x into draw_x and collision reads draw_x, so
+    -- a tick collides against the position things had when they were
+    -- last drawn - one tick behind. The original gets this for free
+    -- inside its draw loop; here the render rate is separate from the
+    -- simulation rate, so it has to be an explicit step.
+    O.sync_draw(world)
+  end
 
   if G.fuel <= 0 and G.ticks > C.DEFAULT_START_DELAY then
     return C.GAMEOVER_STATE

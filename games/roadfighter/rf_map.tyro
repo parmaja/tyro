@@ -86,6 +86,35 @@ function M.visible_count(L, ymin, ymax)
     + M.layer_count(L, "foreground", ymin, ymax)
 end
 
+-- ---- Solid quads -----------------------------------------------------
+-- Walk the solid quads the buckets for [ymin, ymax) hold, in the original's
+-- order: background, middleground, foreground (game.py:767). `cb(qx, qy,
+-- rect)` returning true stops the walk.
+--
+-- The original walks every quad and asks `other.collision(...)`, which
+-- answers false for a tile with no collision mask (object.py:45-46). The
+-- bake marks those tiles `solid`, so the port skips them up front instead
+-- of building a mask that can never collide. Same answer, less work.
+function M.each_solid(L, ymin, ymax, cb)
+  local lo, hi = quick_min_max(L, ymin, ymax)
+  for _, name in ipairs({ "background", "middleground", "foreground" }) do
+    local lay = L[name]
+    if lay and #lay.data > 0 then
+      local start, data, rects = lay.start, lay.data, L.rects
+      local i = start[lo + 1]
+      local last = start[hi + 2] - 1
+      while i <= last do
+        local r = rects[data[i + 2]]
+        if r[8] and cb(data[i], data[i + 1], r) then
+          return true
+        end
+        i = i + 3
+      end
+    end
+  end
+  return false
+end
+
 -- ---- Drawing ---------------------------------------------------------
 -- One layer, in the original's order. (sx, sy) is the camera: a quad at
 -- map position (qx, qy) lands on screen at (qx - sx, qy - sy), which is

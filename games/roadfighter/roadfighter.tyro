@@ -35,6 +35,7 @@ local C = require("rf_const")
 local K = require("rf_input")
 local S = require("rf_states")
 local M = require("rf_map")
+local O = require("rf_objects")
 
 -- ---- Command line ----------------------------------------------------
 -- `seed <n>` pins the random stream (replays and probes); `level <n>`
@@ -149,6 +150,19 @@ local function ensure_level()
   -- The original turns the remake extras on at startup (roadfighter.py:86),
   -- and tyre marks are one of them. A fresh level starts with a clean road.
   S.set_tyre_marks(G, true)
+
+  -- Build the world: the level's masks, the object list and the traffic
+  -- counters. rf_states never touches the disk, so this is where a loaded
+  -- map becomes something the simulation can collide with. The car is
+  -- already at its start position, which register_player copies into
+  -- draw_x/draw_y.
+  local world, werr = S.set_level(G, LEVEL)
+  if not world then
+    level_error = werr
+    LEVEL, LEVEL_ID = nil, nil
+    return false
+  end
+  S.register_player(G, G.car)
   return true
 end
 
@@ -381,6 +395,101 @@ local function draw_scoreboard()
   draw_bar(FUEL_BAR_X, G.fuel / C.MAX_FUEL)
 end
 
+-- ---- The road's contents ---------------------------------------------
+-- Everything the world holds, painted in the original's order
+-- (game.py:741-745): the objects go between the tyre marks and the
+-- foreground, i.e. over the road and under the roadside scenery.
+--
+-- Each kind draws the way its Python class does:
+--   * fuel, obstacles, enemies - one frame of a sheet, by `rect`;
+--   * explosion - 12 frames of 64x64, frame `timmer // 2`
+--     (explosion_object.py:19-21);
+--   * particles - filled rects that shrink as they die
+--     (particle_explosion_object.py:68-77).
+--
+-- The player car is in world.objects too, but draw_player_car paints it, so
+-- it is skipped here rather than drawn twice.
+local EXPLOSION_IMAGE = "img/explosion.png"
+local EXPLOSION_FRAME = 64
+
+local function draw_object(o, sx, sy, vp_w, vp_h)
+  local kind = o.kind
+  if kind == "player" then
+    -- The player is in the object list like everything else
+    -- (game.py:190-192), so it draws here, in list order, rather than
+    -- being special-cased after the loop.
+    draw_player_car(o, sx, sy)
+    return
+  end
+
+  if kind == "particles" then
+    -- CParticleExplosion.draw: each particle is a size x size square in
+    -- its own fire colour, shrinking as `life` runs down.
+    local ps = o.particles
+    if not ps then
+      return
+    end
+    for i = 1, #ps do
+      local p = ps[i]
+      if p.life > 0 then
+        local px = math.floor(p.fx) - sx
+        local py = math.floor(p.fy) - sy
+        if px + 8 >= 0 and px <= vp_w and py + 8 >= 0 and py <= vp_h then
+          local size = math.max(1, (p.life * 3) // p.max_life)
+          canvas.color = p.color
+          canvas.rectangle(px, py, size, size, true)
+        end
+      end
+    end
+    canvas.color = colors.white
+    return
+  end
+
+  if kind == "explosion" then
+    -- CExplosionObject.draw is CObject.draw: the frame at `tile`, 64x64.
+    local frame = o.tile or 0
+    if frame < 0 or frame > 11 then
+      return
+    end
+    local x, y = o.x - sx, o.y - sy
+    if x + EXPLOSION_FRAME >= 0 and x <= vp_w
+       and y + EXPLOSION_FRAME >= 0 and y <= vp_h then
+      canvas.color = colors.white
+      canvas.image(x, y, EXPLOSION_IMAGE, 0, frame * EXPLOSION_FRAME,
+        EXPLOSION_FRAME, EXPLOSION_FRAME)
+    end
+    return
+  end
+
+  -- Everything else is a single tile from a sheet.
+  local r = o.rect
+  if not r then
+    return
+  end
+  local file = O.SHEETS[r.file]
+  if not file then
+    return
+  end
+  local x, y = o.x - sx, o.y - sy
+  if x + r.w < 0 or x > vp_w or y + r.h < 0 or y > vp_h then
+    return
+  end
+  canvas.color = colors.white
+  canvas.image(x, y, file, r.sx, r.sy, r.w, r.h)
+end
+
+-- The world's objects, in list order - the original draws the whole list
+-- in one pass, so an explosion goes over the car it came from.
+local function draw_objects(sx, sy, vp_w, vp_h)
+  local world = G.world
+  if not world then
+    return
+  end
+  for i = 1, #world.objects do
+    draw_object(world.objects[i], sx, sy, vp_w, vp_h)
+  end
+end
+
 local function draw_playing()
   canvas.color = colors.black
   canvas.rectangle(0, 0, W, H, true)
@@ -421,7 +530,11 @@ local function draw_playing()
     -- and the objects (game.py:737-742), so the marks go here, under the
     -- car and over the road.
     draw_tyre_marks(sx, sy, vp_w, vp_h)
-    draw_player_car(car, sx, sy)
+    -- Then every object in the world, player included
+    -- (game.py:741-742). The car is in the list, so this paints it too;
+    -- draw_player_car is not called separately, which is why the original
+    -- has no special case either.
+    draw_objects(sx, sy, vp_w, vp_h)
   end)
   canvas.clip()
 
@@ -490,6 +603,52 @@ local DRAWERS = {
   [C.GAMEOVER_STATE]     = draw_gameover,
 }
 
+-- ---- Sound effects ---------------------------------------------------
+-- The simulation never calls the audio device: rf_states appends a name to
+-- G.sound_events and this drains the list. That is what keeps a replay
+-- headless and a probe silent.
+--
+-- The files are the original's (sound/*.ogg and *.wav), preloaded so the
+-- first play is not a decode. Names map to files here rather than in the
+-- simulation, so the simulation stays free of paths.
+local SOUND_FILES = {
+  crash     = "sound/car_crash.ogg",
+  collision = "sound/collision.wav",
+  takefuel  = "sound/takefuel.ogg",
+  truck     = "sound/truck.ogg",
+  water     = "sound/water.wav",
+}
+
+local sounds_loaded = false
+
+local function load_sounds()
+  if sounds_loaded then
+    return
+  end
+  sounds_loaded = true
+  for _, file in pairs(SOUND_FILES) do
+    sound.load(file)
+  end
+end
+
+local function drain_sounds()
+  local events = G.sound_events
+  if not events or #events == 0 then
+    return
+  end
+  load_sounds()
+  for i = 1, #events do
+    local file = SOUND_FILES[events[i]]
+    if file then
+      sound.play(file)
+    end
+  end
+  -- clear in place: the simulation owns the table and appends to it
+  for i = #events, 1, -1 do
+    events[i] = nil
+  end
+end
+
 -- ---- The frame -------------------------------------------------------
 -- The accumulator: dt arrives at the render rate (60 Hz), the simulation
 -- consumes exact 27 ms slices. The catch-up is capped so a hitch cannot
@@ -533,6 +692,7 @@ function update(dt)
   end
 
   update_engine_audio()
+  drain_sounds()
 end
 
 function draw()
@@ -545,3 +705,8 @@ function draw()
     paint()
   end
 end
+
+-- The game table, so a probe can reach into a running game (temp/probe_shot
+-- uses this to stage a screenshot). A module that returns nothing is re-run
+-- on the next require, which is why this has to return something.
+return { G = G, update = update, draw = draw }
