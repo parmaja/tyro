@@ -145,7 +145,8 @@ local function ensure_level()
   G.car.y_speed = 0
   G.car.x_precision = 0
   G.car.y_precision = 0
-  G.car.state = 1
+  -- The state is start_grid's business (it puts the car in WAITING for the
+  -- countdown); setting DRIVING here would only be undone a few lines later.
   G.fy = M.FY_START
   -- The original turns the remake extras on at startup (roadfighter.py:86),
   -- and tyre marks are one of them. A fresh level starts with a clean road.
@@ -163,6 +164,8 @@ local function ensure_level()
     return false
   end
   S.register_player(G, G.car)
+  -- The standing start: the semaphore, the grid behind it, and the hold.
+  S.start_grid(G, LEVEL)
   return true
 end
 
@@ -461,8 +464,9 @@ local function draw_object(o, sx, sy, vp_w, vp_h)
     return
   end
 
-  -- Everything else is a single tile from a sheet.
-  local r = o.rect
+  -- Everything else is a single tile from a sheet. The semaphore is a
+  -- strip, so resolve the frame the same way collision does.
+  local r = O.object_rect(o)
   if not r then
     return
   end
@@ -617,6 +621,10 @@ local SOUND_FILES = {
   takefuel  = "sound/takefuel.ogg",
   truck     = "sound/truck.ogg",
   water     = "sound/water.wav",
+  redlight  = "sound/redlight.ogg",
+  greenlight = "sound/greenlight.ogg",
+  carstart  = "sound/car_start.ogg",
+  caradvance = "sound/car_pass.ogg",
 }
 
 local sounds_loaded = false

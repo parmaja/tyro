@@ -78,7 +78,7 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 1 | skeleton + splash: state machine, every state drawn, menu, seeds | **done** |
 | 2 | map data + level rendering — all six levels pixel-exact | **done** |
 | 3 | the player car: physics, all 7 states, sprites, scoreboard, tyre marks | **done** |
-| 4 | enemies, fuel, collisions | **done** |
+| 4 | enemies, obstacles, fuel, collisions, the standing start | **done** |
 | 5 | the rest: two players, options, replay | |
 
 The level renderer is not a placeholder: all six maps are baked from the
@@ -88,6 +88,17 @@ included. The car's driving physics is likewise verified tick-for-tick against
 the original's own `CPlayerCarObject` over a 300-tick scripted run
 (`temp/probe_drive*.py`), and its seven-state machine against
 `temp/probe_carstates.tyro`.
+
+The standing start is verified the same way, and it is the fiddliest thing in
+the port because it is three clocks that have to agree. The semaphore's five
+lamps run their own 175-tick cycle; the game-level `start_delay` counts the
+same 175 ticks down and fires `greenlight` at zero; and the player's
+`CAR_STATE_WAITING` hold is `start_delay + 8`, one tick past the green, so the
+car sees the light change before it is allowed to move. That `+8` applies on
+**every** level, including the five with no semaphore to look at — only the
+light and the eleven-racer grid need a placement in the `.mg2`.
+`temp/probe_start*.py` steps both implementations for 241 ticks with the
+accelerator held from tick 0 and reports every column identical.
 
 What is still a placeholder: the scoreboard font — the original ships its own
 16 px TTF and the built-in font is used instead.

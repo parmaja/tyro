@@ -52,6 +52,22 @@ return {
     {224,224,128,128,2,352,224},
     {0,352,96,96,2,96,352},
     {256,112,96,112,2,352,112},
+    {0,0,36,72,3,36,0},
+    {0,72,36,72,3,36,72},
+    {0,144,36,72,3,36,144},
+    {0,216,36,72,3,36,216},
+    {0,288,36,72,3,36,288},
+  },
+
+  -- The start semaphore: five frames (red, red, amber, amber, green
+  -- in the original's art) and the places it stands. The first place
+  -- gates the race: while it is on the road the player cannot move
+  -- (game.py:588 sets start_delay = SEMAPHORE_TIME * 7).
+  semaphore = {
+    frames = { 26, 27, 28, 29, 30 },
+    places = {
+      { 80, 64400 },
+    },
   },
 
   background = {

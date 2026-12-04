@@ -45,6 +45,7 @@ M.SHEETS = {
   fuel    = "img/fuel.png",
   obstacles = "img/obstacles.png",
   explosion = "img/explosion.png",
+  semaphore = "img/semaphore.png",
 }
 
 -- The enemy frames, in the original's order (game.py:286-289). Index 1
@@ -70,13 +71,17 @@ end
 -- The tile an object collides with: the frame it is currently showing,
 -- falling back to its first. A rect with `frames` is a strip; anything
 -- else is a single picture.
+--
+-- The `or 0` matters: an object that has not set `tile` yet (the player
+-- before its first driving tick) must still resolve to a frame, not to the
+-- strip itself - a strip has no w/h and would break the mask lookup.
 local function object_rect(obj)
   local r = obj.rect
   if not r then
     return nil
   end
-  if r.frames and obj.tile then
-    return r.frames[obj.tile + 1] or r.frames[1]
+  if r.frames then
+    return r.frames[(obj.tile or 0) + 1] or r.frames[1]
   end
   return r
 end
@@ -86,7 +91,9 @@ M.object_rect = object_rect
 -- obstacle sheet is a third as wide as it is tall per cell: the picture
 -- occupies the left third, the alpha mask the middle, the collision mask
 -- the right - the same layout every tile sheet here uses.
-M.FUEL_TILE = { file = "fuel", sx = 0, sy = 0, w = 32, h = 32 }M.OBSTACLE_TILES = {
+M.FUEL_TILE = { file = "fuel", sx = 0, sy = 0, w = 32, h = 32 }
+
+M.OBSTACLE_TILES = {
   { file = "obstacles", sx = 0, sy = 0,  w = 32, h = 32 },   -- oil
   { file = "obstacles", sx = 0, sy = 32, w = 32, h = 32 },   -- water
   { file = "obstacles", sx = 0, sy = 64, w = 32, h = 32 },   -- rock
@@ -187,6 +194,71 @@ function M.new_enemy(enemy_type, x, y, start_delay)
   return o
 end
 
+-- A level file names its sheets by number (a rect's fifth field indexes the
+-- level's `files` list) and stores rects as arrays; object art is a table
+-- with a `file` key from M.SHEETS. These two turn the former into the
+-- latter, so a level tile (the semaphore's frames) can be handed to the
+-- same draw and mask code the sprite objects use.
+local function sheet_key(path)
+  for key, file in pairs(M.SHEETS) do
+    if file == path then
+      return key
+    end
+  end
+  return nil
+end
+
+function M.rect_from_level(L, id)
+  local r = L.rects[id]
+  if not r then
+    return nil
+  end
+  local key = sheet_key(L.files[r[5]])
+  if not key then
+    return nil
+  end
+  return { file = key, sx = r[1], sy = r[2], w = r[3], h = r[4] }
+end
+
+-- ---- The start semaphore ---------------------------------------------
+-- CSemaphoreObject (semaphore_object.py): five 36x72 frames that step
+-- through red / off / amber / off / amber / off / green, one change every
+-- SEMAPHORE_TIME ticks, so the whole sequence lasts SEMAPHORE_TIME * 7 and
+-- the player is held for exactly that long (game.py:588).
+--
+-- `frame_ids` are the level's rect ids, as baked into `semaphore.frames`.
+-- They become a strip rect, which is the same shape the player's nine
+-- frames use, so object_rect() resolves the current one.
+function M.new_semaphore(x, y, L, frame_ids)
+  local frames = {}
+  for i = 1, #frame_ids do
+    frames[i] = M.rect_from_level(L, frame_ids[i])
+  end
+  local o = new_object("semaphore", x, y,
+    { file = "semaphore", frames = frames }, C.CONSTITUTION_NONE)
+  o.ntiles = #frames
+  o.tile = 0
+  o.timmer = 0
+  return o
+end
+
+-- The starting grid (game.py:188-190, 292-295): a level with a semaphore
+-- also drops eleven racers at the line, all waiting out the same countdown,
+-- so the field pulls away together once the light goes green. The ten in a
+-- column come from init_game, the one beside the player from the
+-- constructor, and the player itself is registered after them - which is
+-- the original's object order.
+function M.new_start_pack(L, start_delay)
+  local objs = {}
+  local cx = L.dx // 2
+  for _, offset_y in ipairs({ 176, 224, 272, 320, 368 }) do
+    objs[#objs + 1] = M.new_enemy(1, cx - 30, L.dy - offset_y, start_delay)
+    objs[#objs + 1] = M.new_enemy(1, cx + 14, L.dy - offset_y, start_delay)
+  end
+  objs[#objs + 1] = M.new_enemy(1, cx + 14, L.dy - 128, start_delay)
+  return objs
+end
+
 -- ---- Explosions ------------------------------------------------------
 -- CExplosionObject (explosion_object.py:9-21): 12 frames of 64x64, one
 -- every other tick. The original passes first_tile/last_tile so a caller
@@ -194,6 +266,7 @@ end
 function M.new_explosion(x, y)
   local o = new_object("explosion", x, y, nil, C.CONSTITUTION_NONE)
   o.timmer = 0
+  o.tile = 0
   o.ntiles = 12
   return o
 end
@@ -329,7 +402,8 @@ M.masks_collide = masks_collide
 function M.object_collision(world, xoffs, yoffs, obj, constitution)
   if (constitution & C.CONSTITUTION_SOLID) ~= 0 then
     local L = world.map
-    local own = object_rect(obj) and rect_mask(object_rect(obj))
+    local own_rect = object_rect(obj)
+    local own = own_rect and rect_mask(own_rect)
     if L and own then
       local y0 = obj.y + yoffs
       -- The offset belongs to `obj`, not to what it is tested against:
@@ -351,8 +425,10 @@ function M.object_collision(world, xoffs, yoffs, obj, constitution)
   for i = 1, #world.objects do
     local other = world.objects[i]
     if other ~= obj and (other.constitution & constitution) ~= 0 then
-      local a = object_rect(other) and rect_mask(object_rect(other))
-      local b = object_rect(obj) and rect_mask(object_rect(obj))
+      local other_rect = object_rect(other)
+      local own_rect = object_rect(obj)
+      local a = other_rect and rect_mask(other_rect)
+      local b = own_rect and rect_mask(own_rect)
       if masks_collide(a, other.draw_x, other.draw_y, b,
         obj.draw_x + xoffs, obj.draw_y + yoffs) then
         return other
@@ -553,7 +629,7 @@ local function step_racer(world, o)
   if not o.advanced and M.min_distance_to_players(world, o.y) < 48
      and o.y_speed ~= 0 then
     o.advanced = true
-    world:sound("caradvance")
+    world.sound("caradvance")
   end
   return ret
 end
@@ -621,7 +697,7 @@ local function step_truck(world, o)
     o.advanced = true
     -- the original plays this only one time in three (randrange(3) == 0)
     if world.rand(3) == 1 then
-      world:sound("truck")
+      world.sound("truck")
     end
   end
   return true
@@ -709,12 +785,34 @@ local function step_fuel(world, o)
   return M.min_distance_to_players(world, o.y) <= C.PLAYING_WINDOW
 end
 
+-- CSemaphoreObject.cycle (semaphore_object.py:21-43): the light steps
+-- red, off, amber, off, amber, off, green - a frame change every
+-- SEMAPHORE_TIME ticks - and clicks on the three that go off (tiles 1, 3
+-- and 5, i.e. the same ticks the light changes to red/amber). The object
+-- never dies.
+local function step_semaphore(world, o)
+  o.timmer = o.timmer + 1
+  local t = C.SEMAPHORE_TIME
+  if o.timmer >= t * 1 then o.tile = 1 end
+  if o.timmer >= t * 2 then o.tile = 0 end
+  if o.timmer >= t * 3 then o.tile = 2 end
+  if o.timmer >= t * 4 then o.tile = 0 end
+  if o.timmer >= t * 5 then o.tile = 3 end
+  if o.timmer >= t * 6 then o.tile = 0 end
+  if o.timmer >= t * 7 then o.tile = 4 end
+
+  if o.timmer == t * 1 or o.timmer == t * 3 or o.timmer == t * 5 then
+    world.sound("redlight")
+  end
+  return true
+end
+
 -- CExplosionObject (explosion_object.py:17-20): one frame every other
 -- tick, gone once the frames run out.
 local function step_explosion(world, o)
   o.timmer = o.timmer + 1
-  o.tile_index = o.timmer // 2
-  return o.tile_index < o.ntiles
+  o.tile = o.timmer // 2
+  return o.tile < o.ntiles
 end
 
 -- CParticleExplosion (particle_explosion_object.py:51-66): air drag, a
@@ -747,6 +845,7 @@ local STEPPERS = {
   fuel      = step_fuel,
   explosion = step_explosion,
   particles = step_particles,
+  semaphore = step_semaphore,
 }
 
 -- M.step advances one object and answers false when it should be removed

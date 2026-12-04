@@ -748,8 +748,18 @@ Three bugs the crash-sequence diff caught, all invisible to the unit probes:
 
 - [x] Oil (spins), water (slows), rock (solid) with per-level probability
 - [x] Fuel pickups + gauge + bonus ladder (300 → 500 → 800 → 1000)
-- [ ] Semaphore 5-state start sequence, `SEMAPHORE_TIME * 7` start delay
+- [x] Semaphore 5-state start sequence, `SEMAPHORE_TIME * 7` start delay
 - **Accept:** full race start-to-goal works.
+
+**Notes.** The standing start is three things, and only two of them belong
+to the light. The `.mg2` records where a semaphore sits (only level 1 has
+one, `places = {{80, 64400}}`), which is what sets `start_delay` to
+`SEMAPHORE_TIME * 7` = 175 instead of the default 50; the semaphore and the
+eleven-racer grid hang off that same placement. The player's own hold does
+not: `CPlayerCarObject` is constructed with `init_delay = start_delay + 8`
+on every level, so `start_grid` puts the car in `CAR_STATE_WAITING` even
+where there is no light to watch. Getting that wrong left levels 2–6
+driving off the line instantly while level 1 waited out the countdown.
 
 ### Phase 6 — HUD + 2 players + clipping (1 session)
 

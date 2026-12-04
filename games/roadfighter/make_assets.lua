@@ -160,19 +160,28 @@ local function parse_mg2(text)
     banks[bank] = list
   end
 
-  -- OBJECTS: the semaphore and friends. Phase 2 only needs to step over
-  -- them; their x/y positions are read from the layer object lists
-  -- further down, which is where the original takes them from too.
+  -- OBJECTS: the semaphore and friends. Only the semaphore matters to this
+  -- port: it is the 5-frame strip that runs the start countdown, and its
+  -- frames are named here (as bank + tile number) while its position comes
+  -- from the layer object lists further down - which is where the original
+  -- takes it from too (game.py:554-565).
   S.expect("OBJECTS")
   local n_objects = S.int()
+  local semaphore_tiles = nil
   for _ = 1, n_objects do
     S.next()                    -- "OBJECT"
-    S.next()                    -- the object's name, e.g. "semaphore"
+    local object_name = S.next() -- e.g. '"semaphore"'
     local n_bitmaps = S.int()
-    for _ = 1, n_bitmaps do
-      S.skip(2)                 -- tile bank, tile number
+    local frames = {}
+    for j = 1, n_bitmaps do
+      local bank = S.int()
+      local num = S.int()
+      frames[j] = { bank = bank, num = num }
       local n_links = S.int()
       S.skip(n_links * 2)
+    end
+    if object_name == '"semaphore"' then
+      semaphore_tiles = frames
     end
     local n_parts = S.int()
     S.skip(n_parts * 5)
@@ -227,8 +236,10 @@ local function parse_mg2(text)
   end
 
   -- Each layer is a quad list followed by an object list. The object list
-  -- is where the semaphore's position comes from; Phase 2 steps over it.
+  -- is where the semaphore's position comes from (game.py:554-565); it also
+  -- holds the checkpoint and the goal, which this port does not place yet.
   local layers = {}
+  local layer_objects = {}
   local layer_names = { "background", "middleground", "foreground" }
   for i = 1, 3 do
     local n_quads = S.int()
@@ -247,8 +258,43 @@ local function parse_mg2(text)
     layers[layer_names[i]] = quads
 
     local n_layer_objects = S.int()
+    local objs = {}
     for _ = 1, n_layer_objects do
-      S.skip(4)                 -- x, y, object type, 0
+      local x = S.int()
+      local y = S.int()
+      local object_type = S.int()
+      S.int()                   -- the "0" the original checks and rejects on
+      objs[#objs + 1] = { x = x, y = y, type = object_type }
+    end
+    layer_objects[layer_names[i]] = objs
+  end
+
+  -- Resolve the semaphore: its five frames, plus every place it is put.
+  -- object_type 0 is the semaphore (game.py:470-476 sets semaphore_object
+  -- to the type of the object named "semaphore", and the layer lists are
+  -- compared against it).
+  local semaphore = nil
+  if semaphore_tiles then
+    local frames = {}
+    for j = 1, #semaphore_tiles do
+      local t = semaphore_tiles[j]
+      local tile = banks[t.bank] and banks[t.bank][t.num + 1]
+      if not tile then
+        error("semaphore names a missing tile: bank " .. t.bank ..
+          " num " .. t.num)
+      end
+      frames[j] = tile
+    end
+    local places = {}
+    for _, layer in ipairs(layer_names) do
+      for _, o in ipairs(layer_objects[layer]) do
+        if o.type == 0 then
+          places[#places + 1] = { x = o.x, y = o.y }
+        end
+      end
+    end
+    if #places > 0 then
+      semaphore = { frames = frames, places = places }
     end
   end
 
@@ -259,6 +305,7 @@ local function parse_mg2(text)
     n_sources = n_sources,
     source_names = source_index,
     layers = layers,
+    semaphore = semaphore,
   }
 end
 
@@ -359,6 +406,22 @@ local function bake_level(level, path)
     files[idx] = IMG_DIR .. string.gsub(name, "^graphics/", "")
   end
 
+  -- The semaphore, as rect ids plus the places it goes. A level without one
+  -- (or whose start is not gated) simply has no `semaphore` field.
+  local semaphore = nil
+  if m.semaphore then
+    local frames = {}
+    for j = 1, #m.semaphore.frames do
+      frames[j] = rect_id(m.semaphore.frames[j])
+    end
+    local places = {}
+    for j = 1, #m.semaphore.places do
+      local p = m.semaphore.places[j]
+      places[j] = { p.x, p.y }
+    end
+    semaphore = { frames = frames, places = places }
+  end
+
   return {
     dx = m.dx,
     dy = m.dy,
@@ -366,6 +429,7 @@ local function bake_level(level, path)
     files = files,
     rects = rects,
     layers = out_layers,
+    semaphore = semaphore,
   }
 end
 
@@ -429,6 +493,22 @@ local function emit_level(level, baked)
       (r[8] and ",true" or "") .. "},\n")
   end
   add("  },\n\n")
+
+  if baked.semaphore then
+    add("  -- The start semaphore: five frames (red, red, amber, amber, green\n")
+    add("  -- in the original's art) and the places it stands. The first place\n")
+    add("  -- gates the race: while it is on the road the player cannot move\n")
+    add("  -- (game.py:588 sets start_delay = SEMAPHORE_TIME * 7).\n")
+    add("  semaphore = {\n    frames = { ")
+    for i, id in ipairs(baked.semaphore.frames) do
+      add((i > 1 and ", " or "") .. id)
+    end
+    add(" },\n    places = {\n")
+    for _, p in ipairs(baked.semaphore.places) do
+      add("      { " .. p[1] .. ", " .. p[2] .. " },\n")
+    end
+    add("    },\n  },\n\n")
+  end
 
   for _, name in ipairs({ "background", "middleground", "foreground" }) do
     local layer = baked.layers[name]

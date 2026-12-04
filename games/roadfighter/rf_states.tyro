@@ -131,10 +131,92 @@ function M.set_level(G, L)
   G.world = world
   G.traffic = O.new_traffic()
   O.add_traffic_player(G.traffic, C.CAR_INTERVAL)
+  -- The countdown's length is the level's, not the grid's: load_map sets it
+  -- to SEMAPHORE_TIME * 7 as soon as it reads a semaphore object, before any
+  -- of the objects are added (game.py:554-565), so it stays 175 even for a
+  -- caller that never asks for the grid.
+  G.start_delay = (L and L.semaphore and #L.semaphore.places > 0)
+    and C.SEMAPHORE_TIME * 7 or C.DEFAULT_START_DELAY
+  G.start_delay2 = 0
   if G.car then
     M.register_player(G, G.car)
   end
   return world
+end
+
+-- ---- The starting grid -----------------------------------------------
+-- The original's standing start: two things that hang off the level having
+-- a semaphore (game.py:188-190, 292-295, 554-565), and one that does not.
+--
+--   1. the semaphore itself, dropped at the place the .mg2 records;
+--   2. eleven racers lined up at the lights - ten in a column from
+--      init_game, one beside the player from the constructor - all built
+--      with the same start_delay so they pull away together;
+--   3. the game-level countdown, SEMAPHORE_TIME * 7 ticks, which is exactly
+--      the light's own full cycle, so the green comes on as the hold ends.
+--
+-- The player's own hold is one tick longer than the light's (start_delay +
+-- START_DELAY_TICKS, player_car_object.py:77-79), so it sees the green
+-- before it is allowed to move. That hold is unconditional - a level without
+-- a semaphore still waits out its DEFAULT_START_DELAY - while the light and
+-- the grid only exist where the .mg2 placed a semaphore.
+--
+-- This is a separate call from set_level because a probe that only wants a
+-- road to drive on should not inherit a field of racers; the game layer
+-- calls both, in this order, before the first tick.
+function M.start_grid(G, L)
+  local world = G.world
+  local car = G.car
+
+  -- CPlayerCarObject is constructed with init_delay = start_delay + 8 and
+  -- sits in state 0 (WAITING) until that runs out (game.py:190). Its
+  -- blinking_time starts at the same value, so it flickers through the
+  -- countdown and settles on the green.
+  --
+  -- This happens on every level, semaphore or not: the only thing the light
+  -- changes is how long start_delay is (175 ticks instead of the default 50,
+  -- see set_level), so a level without one still holds the player - and
+  -- still blinks it - for start_delay + START_DELAY_TICKS.
+  if car then
+    car.state = C.CAR_STATE_WAITING
+    car.state_timmer = G.start_delay + C.START_DELAY_TICKS
+    car.blinking_time = G.start_delay + C.START_DELAY_TICKS
+  end
+
+  if not world or not L or not L.semaphore or #L.semaphore.places == 0 then
+    return
+  end
+  for i = 1, #L.semaphore.places do
+    local p = L.semaphore.places[i]
+    world.objects[#world.objects + 1] =
+      O.new_semaphore(p[1], p[2], L, L.semaphore.frames)
+  end
+  -- start_delay is already SEMAPHORE_TIME * 7 here - set_level read the same
+  -- placement - so the grid is built with the value the countdown will use.
+  for _, o in ipairs(O.new_start_pack(L, G.start_delay)) do
+    world.objects[#world.objects + 1] = o
+  end
+
+  -- The player goes last (game.py:188-191 adds the racers, then the player),
+  -- because the object list is cycled front to back and every enemy's
+  -- despawn test has to read the player's y as it was before this tick's
+  -- move. set_level already registered the player, so move it to the end.
+  if car then
+    local n = #world.objects
+    local at
+    for i = 1, n do
+      if world.objects[i] == car then
+        at = i
+        break
+      end
+    end
+    if at and at ~= n then
+      for i = at, n - 1 do
+        world.objects[i] = world.objects[i + 1]
+      end
+      world.objects[n] = car
+    end
+  end
 end
 
 -- Put a car into the world as a focusing object. The car table is the
@@ -890,13 +972,41 @@ local function step_playing(G)
     return C.PLAYING_STATE
   end
 
+  -- The race clock (game.py:620-630). It counts down before the objects
+  -- cycle, and reaching zero is the green light: the sound fires once and
+  -- the car's own WAITING state has already run out by then, because it was
+  -- built with start_delay + 8 ticks and this decrements one per tick too.
+  if (G.start_delay or 0) > 0 then
+    G.start_delay = G.start_delay - 1
+    G.start_delay2 = 25
+    if G.start_delay == 0 then
+      G.sound("greenlight")
+      G.start_delay2 = 25
+    end
+  elseif (G.start_delay2 or 0) > 0 then
+    G.start_delay2 = G.start_delay2 - 1
+  end
+
+  -- The ignition, once, on the race's first tick (game.py:632). The
+  -- original gates it on game_timmer == 0, which is the tick the playing
+  -- state begins; G.ticks is that same counter here.
+  if G.ticks == 0 then
+    G.sound("carstart")
+  end
+
   local keys = G.keys or K.DEFAULTS
 
-  step_car(G, car, keys)
-
-  -- The rest of the road, in the original's order (game.py:655-672):
-  -- every object cycles, dead ones are queued, then the queue is drained,
+  -- The road, in the original's order (game.py:655-672): every object
+  -- cycles in list order, dead ones are queued, then the queue is drained,
   -- then the traffic spawner runs.
+  --
+  -- The player is NOT stepped first. In the original it is an ordinary
+  -- entry in self.objects - added last, after the level's own objects - and
+  -- the list is walked front to back, so every enemy steps *before* the
+  -- player moves this tick. An enemy's despawn test therefore measures the
+  -- player's y as it was at the end of the previous tick. Stepping the car
+  -- up front looks tidier but shifts every despawn by a tick, which shows
+  -- up as soon as a grid of racers falls behind.
   local world = G.world
   if world then
     -- Every object is stepped against the snapshot the list had at the
@@ -906,29 +1016,35 @@ local function step_playing(G)
     local n = #world.objects
     for i = 1, n do
       local obj = world.objects[i]
-      if obj ~= car and not O.step(world, obj) then
+      if obj == car then
+        step_car(G, car, keys)
+      elseif not O.step(world, obj) then
         G.to_delete[#G.to_delete + 1] = obj
       end
     end
+  else
+    step_car(G, car, keys)
+  end
 
-    if #G.to_delete > 0 then
-      -- The original's DeleteElement walks the list and removes by
-      -- identity; a set is the cheap equivalent, since the queue holds
-      -- object references.
-      local dead = {}
-      for i = 1, #G.to_delete do
-        dead[G.to_delete[i]] = true
-      end
-      local kept = {}
-      for i = 1, #world.objects do
-        if not dead[world.objects[i]] then
-          kept[#kept + 1] = world.objects[i]
-        end
-      end
-      world.objects = kept
-      G.to_delete = {}
+  if #G.to_delete > 0 then
+    -- The original's DeleteElement walks the list and removes by
+    -- identity; a set is the cheap equivalent, since the queue holds
+    -- object references.
+    local dead = {}
+    for i = 1, #G.to_delete do
+      dead[G.to_delete[i]] = true
     end
+    local kept = {}
+    for i = 1, #world.objects do
+      if not dead[world.objects[i]] then
+        kept[#kept + 1] = world.objects[i]
+      end
+    end
+    world.objects = kept
+    G.to_delete = {}
+  end
 
+  if world then
     if G.traffic and #world.players > 0 then
       O.spawn_race_objects(world, G.traffic, world.players, G.level, G.game_mode)
     end
