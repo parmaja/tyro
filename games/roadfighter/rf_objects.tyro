@@ -63,10 +63,19 @@ M.ENEMY_TILES = {
 -- collision mask - the car turns, so its footprint turns with it - which
 -- is why the mask cannot be pinned to frame 0. The sprite is at (0, i*32)
 -- and the mask column at (64, i*32).
-M.PLAYER_TILES = {}
-for i = 0, 8 do
-  M.PLAYER_TILES[i + 1] = { file = "player1", sx = 0, sy = i * 32, w = 32, h = 32 }
+--
+-- Two players drive two different cars (car1.png and car2.png), and the
+-- original keeps both in one 18-frame list with player 2 at offset 9
+-- (game.py:288-292). Here each player gets its own nine-frame strip, which
+-- is the same thing without the offset arithmetic at every call site.
+local function player_strip(file)
+  local frames = {}
+  for i = 0, 8 do
+    frames[i + 1] = { file = file, sx = 0, sy = i * 32, w = 32, h = 32 }
+  end
+  return frames
 end
+M.PLAYER_TILES = { player_strip("player1"), player_strip("player2") }
 
 -- The tile an object collides with: the frame it is currently showing,
 -- falling back to its first. A rect with `frames` is a strip; anything

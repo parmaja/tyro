@@ -133,19 +133,20 @@ local function ensure_level()
   LEVEL, LEVEL_ID = data, G.level
   level_error = nil
 
-  -- Put the car on the road where the original does: half the strip
-  -- width minus 30, and 128 px up from the bottom (game.py:192-196).
+  -- Put the players on the road where the original does: half the strip
+  -- width minus 30 (and +14 for player 2), 128 px up from the bottom
+  -- (game.py:187-196). place_players builds the car tables, so this must
+  -- happen before set_level registers them.
   G.road_width = data.dx
-  if not G.car then
-    G.car = {}
+  S.place_players(G, data, G.players)
+  for i = 1, #G.cars do
+    local car = G.cars[i]
+    car.x_speed = 0
+    car.y_speed = 0
+    car.x_precision = 0
+    car.y_precision = 0
   end
-  G.car.x = math.floor(data.dx / 2) - 30
-  G.car.y = data.dy - 128
-  G.car.x_speed = 0
-  G.car.y_speed = 0
-  G.car.x_precision = 0
-  G.car.y_precision = 0
-  -- The state is start_grid's business (it puts the car in WAITING for the
+  -- The state is start_grid's business (it puts the cars in WAITING for the
   -- countdown); setting DRIVING here would only be undone a few lines later.
   G.fy = M.FY_START
   -- The original turns the remake extras on at startup (roadfighter.py:86),
@@ -154,8 +155,8 @@ local function ensure_level()
 
   -- Build the world: the level's masks, the object list and the traffic
   -- counters. rf_states never touches the disk, so this is where a loaded
-  -- map becomes something the simulation can collide with. The car is
-  -- already at its start position, which register_player copies into
+  -- map becomes something the simulation can collide with. The cars are
+  -- already at their start positions, which register_player copies into
   -- draw_x/draw_y.
   local world, werr = S.set_level(G, LEVEL)
   if not world then
@@ -163,7 +164,6 @@ local function ensure_level()
     LEVEL, LEVEL_ID = nil, nil
     return false
   end
-  S.register_player(G, G.car)
   -- The standing start: the semaphore, the grid behind it, and the hold.
   S.start_grid(G, LEVEL)
   return true
@@ -383,8 +383,14 @@ local function draw_scoreboard()
   -- will not be glyph-identical.
   canvas.color = "00ff00"
   canvas.text(SB_X + 103, 21, string.format("%d", G.hi))
-  canvas.color = "ff0000"
-  canvas.text(SB_X + 103, 64, string.format("%d", G.score))
+  -- The live score cycles through the players when there are two, the way
+  -- the original does (roadfighter.py:329-334): every 32 ticks the colour
+  -- moves to the next player. Red for player 1, yellow for player 2.
+  local n = #G.cars > 0 and #G.cars or 1
+  local slot = ((G.ticks >> 5) % n) + 1
+  local shown = G.cars[slot] or G.car
+  canvas.color = slot == 1 and "ff0000" or "ffff00"
+  canvas.text(SB_X + 103, 64, string.format("%d", shown and shown.score or 0))
 
   -- speed and fuel wells: the bar heights are the same fractions the
   -- original uses, so a full tank is exactly as tall as its well
@@ -395,7 +401,8 @@ local function draw_scoreboard()
   if speed_frac < 0 then speed_frac = 0 end
   if speed_frac > 1 then speed_frac = 1 end
   draw_bar(SPEED_BAR_X, speed_frac)
-  draw_bar(FUEL_BAR_X, G.fuel / C.MAX_FUEL)
+  local fuel = (G.car and G.car.fuel or 0) / C.MAX_FUEL
+  draw_bar(FUEL_BAR_X, fuel)
 end
 
 -- ---- The road's contents ---------------------------------------------
@@ -550,10 +557,20 @@ local function draw_gameover()
   canvas.rectangle(0, 0, W, H, true)
   canvas.color = colors.red
   canvas.text_center(H / 2 - 40, "G A M E   O V E R")
-  canvas.color = colors.white
-  canvas.text_center(H / 2, "SCORE " .. G.score)
+  -- One line per player, so a two-player match shows both scores.
+  local y = H / 2
+  for i = 1, #G.cars do
+    canvas.color = i == 1 and colors.white or colors.yellow
+    canvas.text_center(y, "PLAYER " .. i .. "  " .. G.cars[i].score)
+    y = y + 22
+  end
+  if #G.cars == 0 then
+    canvas.color = colors.white
+    canvas.text_center(y, "SCORE 0")
+    y = y + 22
+  end
   canvas.color = colors.gray
-  canvas.text_center(H / 2 + 40, "press any key")
+  canvas.text_center(y + 18, "press any key")
 end
 
 -- ---- Engine audio ----------------------------------------------------

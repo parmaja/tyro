@@ -76,9 +76,14 @@ function M.new(seed, hi)
     players = 1,
     game_mode = 0,
     level = 1,
-    score = 0,
     hi = hi or 0,
-    fuel = C.MAX_FUEL,
+    -- Fuel and score are NOT here: in the original both live on the
+    -- player car (player_car_object.py:72-73), because two players each
+    -- have their own. `cars` is the focusing list, in the original's
+    -- order, and `car` is a shorthand for cars[1] - the one player a
+    -- one-player game has, and the one the HUD's single column shows.
+    cars = {},
+    car = nil,
     -- The menu raises this on later levels to tighten the fuel budget;
     -- apply_mode multiplies it into the three fuel constants
     -- (game.py:343-345).
@@ -138,8 +143,19 @@ function M.set_level(G, L)
   G.start_delay = (L and L.semaphore and #L.semaphore.places > 0)
     and C.SEMAPHORE_TIME * 7 or C.DEFAULT_START_DELAY
   G.start_delay2 = 0
-  if G.car then
-    M.register_player(G, G.car)
+  -- A probe may have built G.car by hand before calling this (that is how
+  -- every harness in temp/ drives the physics), so adopt it into the car
+  -- list rather than ignoring it - it only needs the per-player fields it
+  -- predates. A caller that went through place_players already has the list
+  -- and this is a no-op.
+  M.ensure_cars(G)
+  -- Traffic is counted per player, so the counters have to match the number
+  -- of cars that will be in the world before the first spawn.
+  for _ = 2, #G.cars do
+    O.add_traffic_player(G.traffic, C.CAR_INTERVAL)
+  end
+  for i = 1, #G.cars do
+    M.register_player(G, G.cars[i])
   end
   return world
 end
@@ -166,7 +182,6 @@ end
 -- calls both, in this order, before the first tick.
 function M.start_grid(G, L)
   local world = G.world
-  local car = G.car
 
   -- CPlayerCarObject is constructed with init_delay = start_delay + 8 and
   -- sits in state 0 (WAITING) until that runs out (game.py:190). Its
@@ -175,9 +190,11 @@ function M.start_grid(G, L)
   --
   -- This happens on every level, semaphore or not: the only thing the light
   -- changes is how long start_delay is (175 ticks instead of the default 50,
-  -- see set_level), so a level without one still holds the player - and
-  -- still blinks it - for start_delay + START_DELAY_TICKS.
-  if car then
+  -- see set_level), so a level without one still holds the players - and
+  -- still blinks them - for start_delay + START_DELAY_TICKS. Both players
+  -- are held, and both by the same amount, so they leave the line together.
+  for i = 1, #G.cars do
+    local car = G.cars[i]
     car.state = C.CAR_STATE_WAITING
     car.state_timmer = G.start_delay + C.START_DELAY_TICKS
     car.blinking_time = G.start_delay + C.START_DELAY_TICKS
@@ -197,36 +214,78 @@ function M.start_grid(G, L)
     world.objects[#world.objects + 1] = o
   end
 
-  -- The player goes last (game.py:188-191 adds the racers, then the player),
-  -- because the object list is cycled front to back and every enemy's
-  -- despawn test has to read the player's y as it was before this tick's
-  -- move. set_level already registered the player, so move it to the end.
-  if car then
+  -- The players go last (game.py:188-196 adds the racers, then the
+  -- players), because the object list is cycled front to back and every
+  -- enemy's despawn test has to read a player's y as it was before this
+  -- tick's move. set_level already registered them, so move them to the end.
+  for i = 1, #G.cars do
+    local car = G.cars[i]
     local n = #world.objects
     local at
-    for i = 1, n do
-      if world.objects[i] == car then
-        at = i
+    for j = 1, n do
+      if world.objects[j] == car then
+        at = j
         break
       end
     end
     if at and at ~= n then
-      for i = at, n - 1 do
-        world.objects[i] = world.objects[i + 1]
+      for j = at, n - 1 do
+        world.objects[j] = world.objects[j + 1]
       end
       world.objects[n] = car
     end
   end
 end
 
+-- ---- Players ---------------------------------------------------------
+-- A player car carries its own fuel and score, because the original's do
+-- (player_car_object.py:72-73) and two players must not share them. It also
+-- carries its own key bindings: `keys` is which set to read (player 1 or
+-- player 2), and `slot` is the focusing index, which decides the car's
+-- sprite - player 2 drives the red car, player 1 the white one.
+function M.new_player(slot, x, y, keys)
+  return {
+    x = x, y = y,
+    draw_x = x, draw_y = y,
+    x_speed = 0,
+    y_speed = 0,
+    x_precision = 0,
+    y_precision = 0,
+    state = C.CAR_STATE_DRIVING,
+    state_timmer = 0,
+    rotating_angle = 0,
+    old_angle = 0,
+    tile = 0,
+    blinking_time = 0,
+    bonus = 0,
+    bonus_timmer = 0,
+    next_bonus = 300,
+    goal_reached = false,
+    -- per-player state (player_car_object.py:72-73)
+    fuel = C.MAX_FUEL,
+    score = 0,
+    slot = slot,
+    keys = keys or 1,
+  }
+end
+
+-- The car's own rect. Player 1 is car1.png, player 2 is car2.png; the
+-- original keeps the two strips in one 18-frame list and gives player 2
+-- offset 9 (game.py:288-292). A rect with `frames` is a strip, which is
+-- what object_rect resolves against the object's current tile.
+function M.player_tiles(slot)
+  local n = slot == 2 and 2 or 1
+  return { file = "player" .. n, frames = O.PLAYER_TILES[n] }
+end
+
 -- Put a car into the world as a focusing object. The car table is the
--- player's own (rf_states' car); the world only borrows it, so its x/y stay
--- the single source of truth.
+-- player's own; the world only borrows it, so its x/y stay the single
+-- source of truth.
 function M.register_player(G, car)
   if not G.world then
     return
   end
-  car.rect = car.rect or { file = "player1", frames = O.PLAYER_TILES }
+  car.rect = car.rect or M.player_tiles(car.slot)
   car.constitution = C.CONSTITUTION_PLAYER | C.CONSTITUTION_CAR
   car.kind = car.kind or "player"
   car.draw_x, car.draw_y = car.x, car.y
@@ -246,6 +305,32 @@ function M.register_player(G, car)
     end
   end
   objects[#objects + 1] = car
+end
+
+-- Build the players at the positions the original uses (game.py:187-196):
+--
+--   one player    (dx/2 - 30, dy - 128)
+--   two players   (dx/2 - 30, ...) and (dx/2 + 14, ...), side by side
+--
+-- Player 2 drives car2.png, which is the same strip in the other sheet.
+-- This is idempotent: calling it again for a level already placed keeps the
+-- cars where they are, so a replay can call it on every level change.
+function M.place_players(G, L, n)
+  n = n or G.players or 1
+  G.players = n
+  local x1 = (L.dx // 2) - 30
+  local y = L.dy - 128
+  if #G.cars >= n and G.cars[1].slot then
+    G.car = G.cars[1]
+    return G.cars
+  end
+  G.cars = {}
+  G.cars[1] = M.new_player(1, x1, y, 1)
+  if n >= 2 then
+    G.cars[2] = M.new_player(2, (L.dx // 2) + 14, y, 2)
+  end
+  G.car = G.cars[1]
+  return G.cars
 end
 
 -- Switch tyre marks on or off. The original gates them on
@@ -415,7 +500,12 @@ end
 -- holds for INTERLEVEL_TIME * 5 ticks - so that is the card's length here.
 local function step_interlevel(G)
   if G.ticks == 0 then
-    G.fuel = C.MAX_FUEL
+    -- A new level refills every player's tank. The cars may not exist yet
+    -- (the level is built on the first playing tick), so this only tops up
+    -- the ones that do; step_playing fills the rest as it makes them.
+    for i = 1, #G.cars do
+      G.cars[i].fuel = C.MAX_FUEL
+    end
   end
   if G.ticks >= C.INTERLEVEL_TIME * 5 then
     return C.PLAYING_STATE
@@ -540,13 +630,13 @@ local function step_car_collisions(G, car)
 
   -- Fuel freezes at 1 on the last stretch so the car can reach the line,
   -- and only drains when there is some left and the goal is not reached.
-  if car.goal_reached and G.fuel <= 0 then
-    G.fuel = 1
+  if car.goal_reached and car.fuel <= 0 then
+    car.fuel = 1
   end
-  if G.fuel > 0 and not car.goal_reached then
-    G.fuel = math.max(0, G.fuel - 1)
-    if G.fuel > C.MAX_FUEL then
-      G.fuel = C.MAX_FUEL
+  if car.fuel > 0 and not car.goal_reached then
+    car.fuel = math.max(0, car.fuel - 1)
+    if car.fuel > C.MAX_FUEL then
+      car.fuel = C.MAX_FUEL
     end
   end
 
@@ -558,10 +648,10 @@ local function step_car_collisions(G, car)
   -- (300 -> 500 -> 800 -> 1000).
   local obj = O.object_collision(world, 0, 0, car, C.CONSTITUTION_FUEL)
   if obj then
-    G.fuel = math.min(C.MAX_FUEL, G.fuel + C.FUEL_RECHARGE)
+    car.fuel = math.min(C.MAX_FUEL, car.fuel + C.FUEL_RECHARGE)
     G.to_delete[#G.to_delete + 1] = obj
     car.bonus = car.next_bonus
-    G.score = G.score + car.next_bonus
+    car.score = car.score + car.next_bonus
     car.bonus_timmer = 64
     if car.next_bonus == 800 then
       car.next_bonus = 1000
@@ -580,8 +670,8 @@ local function step_car_collisions(G, car)
   if obj then
     if (-car.y_speed) > 0.75 * C.MAX_SPEED
        or (obj.constitution & C.CONSTITUTION_CAR) ~= 0 then
-      if G.fuel > C.FUEL_LOSS * 2 then
-        G.fuel = G.fuel - C.FUEL_LOSS
+      if car.fuel > C.FUEL_LOSS * 2 then
+        car.fuel = car.fuel - C.FUEL_LOSS
       end
       car.state = C.CAR_STATE_EXPLODING
       car.state_timmer = 0
@@ -720,10 +810,10 @@ local function step_car(G, car, keys)
     car.rotating_angle = 0
     car.tile = 0
     if car.y > -32 then
-      G.score = G.score + ((-car.y_speed) >> 10)
+      car.score = car.score + ((-car.y_speed) >> 10)
       if car.goal_reached and car.y_speed < C.ENEMY_SPEED then
         car.y_speed = car.y_speed + C.MAX_ACCEL_RATE
-      elseif G.fuel > 0 then
+      elseif car.fuel > 0 then
         if K.fire_down(keys) then
           -- int() truncates toward zero; the product is negative, so this
           -- is trunc, not floor (see the trunc() note at the top).
@@ -769,8 +859,8 @@ local function step_car(G, car, keys)
     car.rotating_angle = 0
     car.tile = 0
     if car.y > 0 then
-      G.score = G.score + ((-car.y_speed) >> 10)
-      if G.fuel > 0 then
+      car.score = car.score + ((-car.y_speed) >> 10)
+      if car.fuel > 0 then
         if K.fire_down(keys) then
           car.y_speed = car.y_speed + trunc((1.0 - speed_ratio) * C.MAX_ACCEL_RATE)
         else
@@ -865,7 +955,7 @@ local function step_car(G, car, keys)
   car.sound_timmer = (car.sound_timmer or 0) + 1
   local want_engine = car.state ~= C.CAR_STATE_EXPLODING
                       and car.y > 0
-                      and G.fuel > 0
+                      and car.fuel > 0
   if want_engine then
     local ratio = -car.y_speed / C.MAX_SPEED
     if ratio < 0 then ratio = 0 end
@@ -927,37 +1017,46 @@ local function step_car(G, car, keys)
 end
 
 -- ---- Playing ---------------------------------------------------------
--- The vertical slice drives one car and scrolls the map under it. The
--- physics is the original's, in its own units: a tick advances the car by
--- y_speed / 256 pixels, and y_speed is an integer holding speed << 8
+-- The physics is the original's, in its own units: a tick advances the car
+-- by y_speed / 256 pixels, and y_speed is an integer holding speed << 8
 -- (source/object.py:84-100, player_car_object.py:118-149).
+
+-- Make sure G.cars holds the players and G.car points at the first one.
+--
+-- A probe may have built G.car by hand before the first tick (that is how
+-- every harness in temp/ drives the physics), so an existing table is
+-- adopted rather than replaced - it only needs the per-player fields it
+-- predates. A caller that went through M.place_players already has the
+-- list and this is a no-op.
+local function ensure_cars(G)
+  if #G.cars == 0 then
+    local car = G.car or M.new_player(1, 0, 0)
+    car.fuel = car.fuel or C.MAX_FUEL
+    car.score = car.score or 0
+    car.slot = car.slot or 1
+    car.keys = car.keys or 1
+    G.cars[1] = car
+  end
+  G.car = G.cars[1]
+  return G.cars
+end
+M.ensure_cars = ensure_cars
+
 local function step_playing(G)
   if G.ticks == 0 then
-    G.fuel = C.MAX_FUEL
-    -- The original drops the player at (dx/2 - 30, dy - 128) and lets the
-    -- camera settle around it (game.py:192-196).
-    G.car = G.car or {
-      x = 0, y = 0,           -- filled in by roadfighter.tyro once the map is known
-      x_speed = 0,
-      y_speed = 0,
-      x_precision = 0,
-      y_precision = 0,
-      state = C.CAR_STATE_DRIVING,
-      state_timmer = 0,
-      rotating_angle = 0,
-      old_angle = 0,
-      tile = 0,
-      blinking_time = 0,
-      bonus = 0,
-      bonus_timmer = 0,
-      next_bonus = 300,
-      goal_reached = false,
-    }
+    local cars = ensure_cars(G)
+    for i = 1, #cars do
+      local car = cars[i]
+      car.fuel = C.MAX_FUEL
+      car.score = car.score or 0
+    end
     G.fy = 0.66
-    -- The car must be in the world's object list before anything can hit
-    -- it, and the traffic counters must know how many players there are.
+    -- The cars must be in the world's object list before anything can hit
+    -- them, and the traffic counters must know how many players there are.
     if G.world then
-      M.register_player(G, G.car)
+      for i = 1, #cars do
+        M.register_player(G, cars[i])
+      end
       if not G.traffic then
         G.traffic = O.new_traffic()
       end
@@ -1057,8 +1156,21 @@ local function step_playing(G)
     O.sync_draw(world)
   end
 
-  if G.fuel <= 0 and G.ticks > C.DEFAULT_START_DELAY then
-    return C.GAMEOVER_STATE
+  -- Game over when no player can keep going: every car is out of fuel and
+  -- stopped (game.py:675-682). With one player that is the familiar "the
+  -- tank ran dry"; with two it takes both of them.
+  if G.ticks > C.DEFAULT_START_DELAY then
+    local all_out = #G.cars > 0
+    for i = 1, #G.cars do
+      local c = G.cars[i]
+      if c.fuel > 0 or c.y_speed ~= 0 then
+        all_out = false
+        break
+      end
+    end
+    if all_out then
+      return C.GAMEOVER_STATE
+    end
   end
   if keyboard.pressed(K.GLOBAL_ESCAPE) then
     return C.GAMEOVER_STATE
@@ -1071,8 +1183,12 @@ end
 -- few ticks skips the wait. The high score is banked on entry.
 local function step_gameover(G)
   if G.ticks == 0 then
-    if G.score > G.hi then
-      G.hi = G.score
+    -- The high score is the best of the players', which is also the
+    -- original's rule (playing_state.py:52-54 takes max over the scores).
+    for i = 1, #G.cars do
+      if G.cars[i].score > G.hi then
+        G.hi = G.cars[i].score
+      end
     end
   end
   if G.ticks >= C.GAMEOVER_TIME * 4 or (G.ticks >= 5 and K.any_pressed()) then
