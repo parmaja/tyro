@@ -755,7 +755,7 @@ Three bugs the crash-sequence diff caught, all invisible to the unit probes:
 to the light. The `.mg2` records where a semaphore sits (only level 1 has
 one, `places = {{80, 64400}}`), which is what sets `start_delay` to
 `SEMAPHORE_TIME * 7` = 175 instead of the default 50; the semaphore and the
-eleven-racer grid hang off that same placement. The player's own hold does
+ten-racer grid hang off that same placement. The player's own hold does
 not: `CPlayerCarObject` is constructed with `init_delay = start_delay + 8`
 on every level, so `start_grid` puts the car in `CAR_STATE_WAITING` even
 where there is no light to watch. Getting that wrong left levels 2–6
@@ -763,11 +763,31 @@ driving off the line instantly while level 1 waited out the countdown.
 
 ### Phase 6 — HUD + 2 players + clipping (1 session)
 
+- [x] `canvas.clip` split viewports for 1 and 2 players
+- [x] Player 2 input, per-player camera
 - [ ] Scoreboard panel, speed bars, fuel gauge, minimap, per-player score
-- [ ] `canvas.clip` split viewports for 1 and 2 players
-- [ ] Player 2 input, per-player camera
 - **Accept:** 2-player split screen is correct, HUD readable, nothing bleeds
   across viewports.
+
+**Done so far.** The split is in (`8f56b2b`): the play area divides
+right-to-left with player 1 on the right, a 1 px divider, and each view
+scrolled by its own camera. `fy` moved onto the car, because it is eased
+over three frames and two cameras cannot share one smoothed value.
+
+The clip needed an engine feature. `canvas.clip` takes absolute screen
+coordinates while the draw calls do not, so the two viewports could not be
+drawn from one set of coordinates. `canvas.origin(x, y)` / `canvas.origin()`
+(`83f210d`, generic, MIT) sets a per-canvas offset that every draw call
+*and* `clip` apply, so a viewport is drawn as if it started at (0, 0).
+
+Per-player input is `8e03939`: one edge snapshot per slot, the binding
+table carrying its slot as `__slot`, and `player_slot` / `keys_for` in
+`rf_states` routing each car its own keys. A scripted table may carry
+per-slot fields (`fire2`, `left2`) for replays and probes.
+
+The HUD half is still open: the scoreboard's speed and fuel wells already
+divide between the players the way the original does, but the minimap, the
+panel polish and the per-player score presentation are not done.
 
 ### Phase 7 — States + audio (1 session)
 

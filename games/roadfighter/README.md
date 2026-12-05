@@ -20,10 +20,24 @@ Optional words after the script name:
 | `seed <n>` | Pin the random stream. Same seed, same game — this is what makes a replay reproduce exactly |
 | `level <n>` | Start at level 1..6, like the original's `--start-level` |
 | `state <name>` | Start in `presentation`, `konami`, `menu`, `interlevel`, `playing` or `gameover` — skips the cards, which is how a screenshot run reaches a state |
+| `players <n>` | Start a 1- or 2-player match — reaches the split screen without the menu |
 
 ```
 bin\tyro.exe games\roadfighter\roadfighter.tyro state menu --exit:5 --screenshot:4
 ```
+
+## Controls
+
+| | Player 1 | Player 2 |
+|---|---|---|
+| Steer | `←` `→` | `A` `D` |
+| Accelerate | `SPACE` | `SHIFT` |
+| Pause / back | `ESC` | |
+| Quit | `F12` | |
+
+The menu's **TWO PLAYERS** entry starts a two-player race. The screen splits
+down the middle with player 1 on the right, each half following its own car —
+the original's layout (`game.py:689-698`).
 
 ## The two clocks
 
@@ -74,12 +88,13 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 
 | Phase | What | Status |
 |-------|------|--------|
-| 0 | engine fixes (`canvas.clip`, `sheet.image`, `music.play` loop, `window.fps`) | **done** |
+| 0 | engine fixes (`canvas.clip`, `canvas.origin`, `sheet.image`, `music.play` loop, `window.fps`) | **done** |
 | 1 | skeleton + splash: state machine, every state drawn, menu, seeds | **done** |
 | 2 | map data + level rendering — all six levels pixel-exact | **done** |
 | 3 | the player car: physics, all 7 states, sprites, scoreboard, tyre marks | **done** |
 | 4 | enemies, obstacles, fuel, collisions, the standing start | **done** |
-| 5 | the rest: two players, options, replay | |
+| 5 | two players: per-player fuel/score/input, split viewport | **done** |
+| 6 | the rest: HUD polish, minimap, options, replay | |
 
 The level renderer is not a placeholder: all six maps are baked from the
 original art and drawn quad-for-quad, and each one is **pixel-exact** against an
@@ -96,9 +111,13 @@ same 175 ticks down and fires `greenlight` at zero; and the player's
 `CAR_STATE_WAITING` hold is `start_delay + 8`, one tick past the green, so the
 car sees the light change before it is allowed to move. That `+8` applies on
 **every** level, including the five with no semaphore to look at — only the
-light and the eleven-racer grid need a placement in the `.mg2`.
+light and the ten-racer grid need a placement in the `.mg2`.
 `temp/probe_start*.py` steps both implementations for 241 ticks with the
 accelerator held from tick 0 and reports every column identical.
+
+Two players are verified by `temp/probe_2pkeys.tyro`, which drives both cars
+from one scripted table with per-slot fields and checks that fire, left and
+right each move only their own car.
 
 What is still a placeholder: the scoreboard font — the original ships its own
 16 px TTF and the built-in font is used instead.
