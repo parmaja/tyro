@@ -29,6 +29,10 @@ $cases = @(
     # Phase 0 engine features for the Road Fighter port: canvas.clip (E1),
     # sheet.image (E4) and music.play(file, loop) (E8).
     @{ Script='tests\clip.tyro'; Flag='--exit:5'; Code=0; Golden='clip_out.txt'; Pattern='failures=0' },
+    # canvas.origin(x, y) / canvas.origin(): the split-screen companion to
+    # clip(), added for the Road Fighter 2-player viewport. Same Lua-writes /
+    # Python-reads split as clip, since images.save() is queued.
+    @{ Script='tests\origin.tyro'; Flag='--exit:5'; Code=0; Golden='origin_out.txt'; Pattern='failures=0' },
     @{ Script='tests\sheet_image.tyro'; Flag='--exit:5'; Code=0; Golden='sheet_image_out.txt'; Pattern='failures=0' },
     @{ Script='tests\music_loop.tyro'; Flag='--exit:5'; Code=0; Golden='music_loop_out.txt'; Pattern='failures=0' },
     # Translucent canvas drawing composites correctly (the blend-mode fix).
@@ -51,6 +55,7 @@ Remove-Item 'tests\roadmap02_p3_pixelart_probe.png',
 # Phase 0 goldens: remove first so a script that stops early cannot pass on a
 # stale file left by a previous run.
 Remove-Item 'tests\clip_out.txt', 'tests\clip_sheet.png',
+  'tests\origin_out.txt', 'tests\origin_sheet.png',
   'tests\sheet_image_out.txt', 'tests\sheet_image_src.png',
   'tests\sheet_image_atlas.sprite', 'tests\music_loop_out.txt',
   'tests\music_loop_probe.wav', 'tests\canvas_alpha_out.txt',

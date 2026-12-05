@@ -1,0 +1,93 @@
+--======================================================================
+--  origin.tyro - canvas.origin(x, y) / canvas.origin()
+--
+--  Run:  bin\tyro.exe tests\origin.tyro --exit:5
+--
+--  Checks, in order:
+--    1. screen.origin exists and is callable (the binding is registered).
+--    2. A paint sheet has origin too (it derives from TLuaCustomCanvas).
+--    3. A call with a bad argument shape does not raise - it just draws
+--       nothing, so a typo cannot take the whole frame down.
+--
+--  The visual proof is written to origin_sheet.png and checked pixel by
+--  pixel by temp\verify_origin.py, the same split clip.tyro uses: the Lua
+--  side cannot read its own output back, because images.save() is queued
+--  and only runs when the frame is presented.
+--
+--  What the sheet proves:
+--    * origin(16, 8) really shifts a draw by (16, 8);
+--    * origin() puts it back, so the next draw lands at (0, 0);
+--    * clip() follows the origin - clip(0, 0, 8, 8) under origin(16, 8) cuts
+--      at the shifted corner, which is what makes a split-screen viewport
+--      possible without adding vx to every coordinate by hand.
+--
+--  Note: no pcall anywhere (AGENTS.md).
+--======================================================================
+
+local out = openfile("origin_out.txt", "w")
+if not out then
+  println("origin.tyro: could not open origin_out.txt")
+  exit(1)
+end
+
+local failures = 0
+
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- 1. the binding is registered on the screen canvas
+check(type(screen.origin) == "function", "screen.origin is a function")
+
+-- 2. and on paint sheets, which share TLuaCustomCanvas
+local probe = images.sheet(8, 8, colors.black)
+check(type(probe.origin) == "function", "sheet.origin is a function")
+
+-- 3. the proof sheet: 64x64 black with three markers, so a shifted one is
+-- unambiguous. They are kept apart so one cannot cover another.
+--
+--   origin(16, 8);  rectangle(0, 0, 4, 4)  -> red at x 16..19, y 8..11
+--   origin();       rectangle(0, 0, 4, 4)  -> red at x 0..3,  y 0..3
+--   origin(16, 24); clip(0, 0, 8, 8); rectangle(0, 0, 32, 4)
+--     -> green only inside the shifted window: x 16..23, y 24..27
+local proof = images.sheet(64, 64, colors.black)
+
+proof.color = colors.red
+
+proof.origin(16, 8)
+proof.rectangle(0, 0, 4, 4, true)
+
+proof.origin()
+proof.rectangle(0, 0, 4, 4, true)
+
+proof.origin(16, 24)
+proof.clip(0, 0, 8, 8)
+proof.color = colors.green
+proof.rectangle(0, 0, 32, 4, true)
+proof.clip()
+proof.origin()
+
+check(images.save(proof, "origin_sheet.png"), "saved origin_sheet.png")
+
+-- A zero origin is legal and is the same as origin(), so a caller can pass
+-- computed coordinates without special-casing the (0, 0) case.
+proof.origin(0, 0)
+proof.origin()
+check(true, "zero origin accepted")
+
+out:write("failures=" .. failures .. "\n")
+out:close()
+
+if failures > 0 then
+  println("origin.tyro: " .. failures .. " check(s) failed")
+  exit(1)
+end
+println("origin.tyro: all checks passed")

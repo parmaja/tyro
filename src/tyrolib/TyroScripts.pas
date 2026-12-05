@@ -434,6 +434,23 @@ type
     procedure DoExecute; override;
   end;
 
+  { TDrawSetOriginObject }
+
+  //canvas.origin(x, y): shift every later draw call on this canvas by (x, y).
+  //The origin is what lets a script paint a viewport at an offset without
+  //adding that offset to every coordinate by hand - draw as if the viewport
+  //starts at (0, 0) and let the canvas move it. canvas.origin() puts it back
+  //to (0, 0). canvas.clip() applies the origin too, so a clip and the draws
+  //it wraps stay in the same coordinate space.
+  TDrawSetOriginObject = class(TDrawObject)
+  public
+    fX, fY: Integer;
+    fSet: Boolean;
+    constructor Create(ACanvas: TTyroCanvas; X, Y: Integer);
+    constructor CreateReset(ACanvas: TTyroCanvas);
+    procedure DoExecute; override;
+  end;
+
   { TDrawRectangleObject }
 
   TDrawRectangleObject = class(TDrawObject)
@@ -2151,6 +2168,32 @@ begin
   if fPen < 1 then
     fPen := 1;
   Canvas.Pen := fPen;
+end;
+
+{ TDrawSetOriginObject }
+
+constructor TDrawSetOriginObject.Create(ACanvas: TTyroCanvas; X, Y: Integer);
+begin
+  inherited Create(ACanvas);
+  fX := X;
+  fY := Y;
+  fSet := True;
+end;
+
+constructor TDrawSetOriginObject.CreateReset(ACanvas: TTyroCanvas);
+begin
+  inherited Create(ACanvas);
+  fX := 0;
+  fY := 0;
+  fSet := False;
+end;
+
+procedure TDrawSetOriginObject.DoExecute;
+begin
+  if fSet then
+    Canvas.SetOrigin(fX, fY)
+  else
+    Canvas.ResetOrigin;
 end;
 
 { TClearObject }

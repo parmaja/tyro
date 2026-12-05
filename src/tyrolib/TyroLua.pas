@@ -152,6 +152,9 @@ type
     //canvas.clip(x, y, w, h) clips this canvas to a rectangle until
     //canvas.clip() with no arguments restores the whole canvas.
     function Clip_func(L: PLua_State): integer; cdecl;
+    //canvas.origin(x, y) shifts every later draw call on this canvas;
+    //canvas.origin() puts the origin back to (0, 0). clip() follows it.
+    function Origin_func(L: PLua_State): integer; cdecl;
     function Image_func(L: PLua_State): integer; cdecl;
     function GradientH_func(L: Plua_State): integer; cdecl;
     function GradientV_func(L: Plua_State): integer; cdecl;
@@ -2438,6 +2441,7 @@ begin
     State.Register(Name, 'triangle', Self, Self.Triangle_func);
     State.Register(Name, 'rectangle', Self, Self.Rectangle_func);
     State.Register(Name, 'clip', Self, Self.Clip_func);
+    State.Register(Name, 'origin', Self, Self.Origin_func);
     State.Register(Name, 'image', Self, Self.Image_func);
     State.Register(Name, 'line', Self, Self.Line_func);
     State.Register(Name, 'point', Self, Self.Point_func);
@@ -4672,6 +4676,22 @@ begin
     end;
     FScript.AddQueueObject(TClipBeginObject.Create(Canvas, x, y, w, h));
   end;
+  Result := 0;
+end;
+
+// canvas.origin(x, y) shifts every later draw call on this canvas by (x, y);
+// canvas.origin() with no arguments puts it back to (0, 0). It is the split
+// screen companion to canvas.clip(): clip a viewport, set the origin to the
+// viewport's corner, and draw the scene as if it started at (0, 0) - the
+// canvas moves each coordinate into place and clip() offsets by the same
+// origin, so the two stay in one coordinate space.
+function TLuaCustomCanvas.Origin_func(L: PLua_State): integer; cdecl;
+begin
+  if L.ArgsCount < 2 then
+    FScript.AddQueueObject(TDrawSetOriginObject.CreateReset(Canvas))
+  else
+    FScript.AddQueueObject(TDrawSetOriginObject.Create(Canvas,
+      round(L.ToNumber(1)), round(L.ToNumber(2))));
   Result := 0;
 end;
 
@@ -8779,6 +8799,7 @@ begin
     //blocked baking atlases out of the original art from Lua.
     Lua.State.RegisterMethod('image', Self.Image_func);
     Lua.State.RegisterMethod('clip', Self.Clip_func);
+    Lua.State.RegisterMethod('origin', Self.Origin_func);
     Lua.State.RegisterMethod('line', Self.Line_func);
     Lua.State.RegisterMethod('point', Self.Point_func);
     //properties: sheet.color, sheet.backcolor, sheet.pen, sheet.width ...
