@@ -835,8 +835,8 @@ local function step_car(G, car, keys)
 
       local left = K.left_down(keys)
       local right = K.right_down(keys)
-      local old_left = K.left_was_down()
-      local old_right = K.right_was_down()
+      local old_left = K.left_was_down(keys)
+      local old_right = K.right_was_down(keys)
       if left then
         if (not right) or (not old_left) or (car.x_speed < 0 and not old_right) then
           car.x_speed = -trunc(C.MAX_HSPEED * speed_ratio)
@@ -908,7 +908,7 @@ local function step_car(G, car, keys)
     if car.state_timmer < C.SPIN_TICKS then
       -- steering into the spin cancels it immediately
       local key = right and K.right_down(keys) or K.left_down(keys)
-      local was = right and K.right_was_down() or K.left_was_down()
+      local was = right and K.right_was_down(keys) or K.left_was_down(keys)
       if key and not was then
         car.state = C.CAR_STATE_DRIVING
       end
@@ -1042,6 +1042,35 @@ local function ensure_cars(G)
 end
 M.ensure_cars = ensure_cars
 
+-- Is this object one of the players? Answers its slot (1 or 2) or nil, so
+-- the object loop can step it with the right bindings and leave every other
+-- object to its own stepper. Identity against G.cars is what decides it -
+-- `kind == "player"` would also match a player car that has already been
+-- removed from the list.
+local function player_slot(G, obj)
+  for i = 1, #G.cars do
+    if G.cars[i] == obj then
+      return G.cars[i].slot or i
+    end
+  end
+  return nil
+end
+
+-- The binding set a player reads. G.keys is the shared/rebindable table;
+-- player 2's keys live in the same table under the *2 names, and __slot
+-- tells the edge helpers which snapshot to compare against.
+local function keys_for(G, slot)
+  local b = G.keys or K.DEFAULTS
+  if slot == 2 then
+    if b.__slot ~= 2 then
+      -- copy so the shared table's identity is untouched, and mark it
+      b = setmetatable({}, { __index = b })
+      b.__slot = 2
+    end
+  end
+  return b
+end
+
 local function step_playing(G)
   if G.ticks == 0 then
     local cars = ensure_cars(G)
@@ -1112,17 +1141,24 @@ local function step_playing(G)
     -- start of the tick, so an object added by a behaviour this tick is
     -- not stepped until the next one (the original iterates a copy of
     -- the list, game.py:659).
+    --
+    -- A player is stepped here rather than before the loop, and with its
+    -- own bindings, so two players steer independently and both move after
+    -- the enemies do.
     local n = #world.objects
     for i = 1, n do
       local obj = world.objects[i]
-      if obj == car then
-        step_car(G, car, keys)
+      local slot = player_slot(G, obj)
+      if slot then
+        step_car(G, obj, keys_for(G, slot))
       elseif not O.step(world, obj) then
         G.to_delete[#G.to_delete + 1] = obj
       end
     end
   else
-    step_car(G, car, keys)
+    for i = 1, #G.cars do
+      step_car(G, G.cars[i], keys_for(G, G.cars[i].slot))
+    end
   end
 
   if #G.to_delete > 0 then
@@ -1237,8 +1273,11 @@ function M.step(G)
   -- means "was down on the previous tick" (the Python's old_keyboard,
   -- roadfighter.py:223). Doing it before the step would make was_down and
   -- down identical, and the steering's "just started turning" test would
-  -- never fire.
-  K.tick(G.keys)
+  -- never fire. Each player has its own snapshot.
+  K.tick(keys_for(G, 1), 1)
+  if #G.cars > 1 then
+    K.tick(keys_for(G, 2), 2)
+  end
 
   return G.state ~= C.QUIT_STATE
 end

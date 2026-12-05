@@ -79,7 +79,7 @@ end
 -- One per player (or one shared table for the menu). Held as a plain
 -- table so the options screen can rebind it in place, exactly like the
 -- Python's self.right_key / self.fire_key fields.
-function M.new_bindings(overrides)
+function M.new_bindings(overrides, slot)
   local b = {}
   for k, v in pairs(M.DEFAULTS) do
     b[k] = v
@@ -89,6 +89,10 @@ function M.new_bindings(overrides)
       b[k] = v
     end
   end
+  -- Which player's edge snapshot these bindings read. Player 2's helpers
+  -- would otherwise share player 1's, and a held shift would read as a
+  -- press edge on the wrong car.
+  b.__slot = slot or 1
   return b
 end
 
@@ -139,7 +143,16 @@ local scripted = nil
 -- *end* of M.step() in rf_states, after the state machine has read them.
 -- `prev` therefore holds what was held on the previous tick, which is the
 -- Python's old_keyboard exactly.
-local prev = {}
+--
+-- There is one snapshot per player: player 1 drives with the arrows and
+-- space, player 2 with W/A/S/D and shift, and a shared snapshot would let
+-- one player's fire key look like the other's press edge. The slot is
+-- carried on the binding table as __slot so the helpers can find it.
+local prev = { {}, {} }
+
+local function slot_of(b)
+  return (b and b.__slot == 2) and 2 or 1
+end
 
 -- Install the table the helpers read instead of the keyboard. Passing nil
 -- hands control back. The previous-tick snapshot is cleared only when
@@ -148,14 +161,21 @@ local prev = {}
 -- driving a scripted sequence) keeps its edge history.
 function M.script(t)
   if t ~= nil and scripted == nil then
-    prev = {}
+    prev = { {}, {} }
   end
   scripted = t
 end
 
-local function down(name, engine_key, pad_button, axis, sign)
+local function down(slot, name, engine_key, pad_button, axis, sign)
   if scripted then
-    return scripted[name] == true
+    -- A two-player replay records both players' keys, so the script may
+    -- carry per-slot fields ("fire2"). A script that only has the plain
+    -- names drives both cars, which is what a one-player probe wants.
+    local v = scripted[name .. (slot == 2 and "2" or "")]
+    if v == nil then
+      v = scripted[name]
+    end
+    return v == true
   end
   return keyboard.down(engine_key) or pad_down(pad_button, axis, sign)
 end
@@ -163,48 +183,80 @@ end
 -- A press edge is "held now, not held on the previous tick". Live runs
 -- could use keyboard.pressed(), but routing both paths through the same
 -- snapshot keeps a replay and a live run on identical code.
-local function pressed(name, engine_key, pad_button, axis, sign)
-  return down(name, engine_key, pad_button, axis, sign) and not prev[name]
+local function pressed(slot, name, engine_key, pad_button, axis, sign)
+  return down(slot, name, engine_key, pad_button, axis, sign)
+    and not prev[slot][name]
 end
 
-function M.left_pressed(b)   return pressed("left",  b.left,  "dpad_left",  "leftx", -1) end
-function M.right_pressed(b)  return pressed("right", b.right, "dpad_right", "leftx",  1) end
-function M.up_pressed(b)     return pressed("up",    b.up,    "dpad_up",    "lefty", -1) end
-function M.down_pressed(b)   return pressed("down",  b.down,  "dpad_down",  "lefty",  1) end
+-- The binding for a key, from this player's set. `sfx` is "" for player 1
+-- and "2" for player 2, matching the original's left_key/left2_key split.
+local function key(b, name, sfx)
+  return b[name .. (sfx or "")] or M.DEFAULTS[name .. (sfx or "")]
+end
 
-function M.left_down(b)      return down("left",  b.left,  "dpad_left",  "leftx", -1) end
-function M.right_down(b)     return down("right", b.right, "dpad_right", "leftx",  1) end
-function M.up_down(b)        return down("up",    b.up,    "dpad_up",    "lefty", -1) end
-function M.down_down(b)      return down("down",  b.down,  "dpad_down",  "lefty",  1) end
+function M.left_pressed(b, sfx)
+  return pressed(slot_of(b), "left", key(b, "left", sfx), "dpad_left", "leftx", -1)
+end
+function M.right_pressed(b, sfx)
+  return pressed(slot_of(b), "right", key(b, "right", sfx), "dpad_right", "leftx", 1)
+end
+function M.up_pressed(b, sfx)
+  return pressed(slot_of(b), "up", key(b, "up", sfx), "dpad_up", "lefty", -1)
+end
+function M.down_pressed(b, sfx)
+  return pressed(slot_of(b), "down", key(b, "down", sfx), "dpad_down", "lefty", 1)
+end
+
+function M.left_down(b, sfx)
+  return down(slot_of(b), "left", key(b, "left", sfx), "dpad_left", "leftx", -1)
+end
+function M.right_down(b, sfx)
+  return down(slot_of(b), "right", key(b, "right", sfx), "dpad_right", "leftx", 1)
+end
+function M.up_down(b, sfx)
+  return down(slot_of(b), "up", key(b, "up", sfx), "dpad_up", "lefty", -1)
+end
+function M.down_down(b, sfx)
+  return down(slot_of(b), "down", key(b, "down", sfx), "dpad_down", "lefty", 1)
+end
 
 -- Fire has no pad button of its own: the original binds it to a key, and
 -- a pad's face button already answers input.fire_pressed() for the edge.
-function M.fire_down(b)
+function M.fire_down(b, sfx)
+  local slot = slot_of(b)
   if scripted then
-    return scripted.fire == true
+    local v = scripted["fire" .. (slot == 2 and "2" or "")]
+    if v == nil then
+      v = scripted.fire
+    end
+    return v == true
   end
-  return keyboard.down(b.fire) or input.fire_down()
+  return keyboard.down(key(b, "fire", sfx)) or input.fire_down()
 end
 
-function M.fire_pressed(b)
-  return M.fire_down(b) and not prev.fire
+function M.fire_pressed(b, sfx)
+  return M.fire_down(b, sfx) and not prev[slot_of(b)].fire
 end
 
--- Snapshot the driving keys. rf_states calls this at the *end* of a tick,
--- once the state machine has read them, so `prev` means "the tick before".
-function M.tick(b)
+-- Snapshot one player's driving keys. rf_states calls this at the *end* of
+-- a tick, once the state machine has read them, so `prev` means "the tick
+-- before". `slot` is 1 or 2 and picks both the binding set and the
+-- snapshot to write.
+function M.tick(b, slot)
+  slot = slot or 1
+  local sfx = slot == 2 and "2" or ""
   b = b or M.DEFAULTS
-  prev = {
-    left  = M.left_down(b) == true,
-    right = M.right_down(b) == true,
-    up    = M.up_down(b) == true,
-    down  = M.down_down(b) == true,
-    fire  = M.fire_down(b) == true,
+  prev[slot] = {
+    left  = M.left_down(b, sfx) == true,
+    right = M.right_down(b, sfx) == true,
+    up    = M.up_down(b, sfx) == true,
+    down  = M.down_down(b, sfx) == true,
+    fire  = M.fire_down(b, sfx) == true,
   }
 end
 
-function M.left_was_down()  return prev.left  == true end
-function M.right_was_down() return prev.right == true end
-function M.fire_was_down()  return prev.fire  == true end
+function M.left_was_down(b)  return prev[slot_of(b)].left  == true end
+function M.right_was_down(b) return prev[slot_of(b)].right == true end
+function M.fire_was_down(b)  return prev[slot_of(b)].fire  == true end
 
 return M
