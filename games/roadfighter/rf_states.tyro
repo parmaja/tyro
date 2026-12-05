@@ -210,7 +210,7 @@ function M.start_grid(G, L)
   end
   -- start_delay is already SEMAPHORE_TIME * 7 here - set_level read the same
   -- placement - so the grid is built with the value the countdown will use.
-  for _, o in ipairs(O.new_start_pack(L, G.start_delay)) do
+  for _, o in ipairs(O.new_start_pack(L, G.start_delay, #G.cars)) do
     world.objects[#world.objects + 1] = o
   end
 
@@ -261,6 +261,10 @@ function M.new_player(slot, x, y, keys)
     bonus_timmer = 0,
     next_bonus = 300,
     goal_reached = false,
+    -- The camera's vertical focus, eased toward its target each tick
+    -- (game.py:709-710). It is per player, because two players have two
+    -- cameras and one shared value would make them fight.
+    fy = 0.66,
     -- per-player state (player_car_object.py:72-73)
     fuel = C.MAX_FUEL,
     score = 0,
@@ -470,11 +474,18 @@ local function step_menu(G)
     G.menu_item = math.max(0, math.min(#page.items - 1, G.menu_item))
 
     if K.fire_pressed(G.keys or K.DEFAULTS) or keyboard.pressed(K.GLOBAL_SELECT) then
-      -- Page 0 / item 0 is ONE PLAYER: start the match.
-      if G.menu_page == 0 and G.menu_item == 0 then
-        G.players = 1
+      -- Page 0 / item 0 is ONE PLAYER, item 1 is TWO PLAYERS: start the
+      -- match. The original also lets player 2 join from the title by
+      -- holding their fire key (menu_state.py:125), but the menu item is
+      -- the path a keyboard has.
+      if G.menu_page == 0 and (G.menu_item == 0 or G.menu_item == 1) then
+        G.players = G.menu_item == 1 and 2 or 1
         G.game_mode = 0
         G.level = 1
+        -- The cars are rebuilt from scratch, so the old match's do not
+        -- carry over into a new one.
+        G.cars = {}
+        G.car = nil
         -- The original sets the fuel budget when it builds the game
         -- (game.py:323-345), i.e. as the match starts.
         C.apply_mode(G.game_mode, G.fuel_factor)
@@ -1035,6 +1046,7 @@ local function ensure_cars(G)
     car.score = car.score or 0
     car.slot = car.slot or 1
     car.keys = car.keys or 1
+    car.fy = car.fy or 0.66
     G.cars[1] = car
   end
   G.car = G.cars[1]
@@ -1078,8 +1090,8 @@ local function step_playing(G)
       local car = cars[i]
       car.fuel = C.MAX_FUEL
       car.score = car.score or 0
+      car.fy = 0.66
     end
-    G.fy = 0.66
     -- The cars must be in the world's object list before anything can hit
     -- them, and the traffic counters must know how many players there are.
     if G.world then

@@ -43,7 +43,7 @@ local O = require("rf_objects")
 -- --start-level does; `state <name>` starts in that state, which is how a
 -- screenshot run reaches the menu or the race without playing through
 -- the cards first (and how each state gets verified on its own).
-local SEED, START_LEVEL, START_STATE = 12345, nil, nil
+local SEED, START_LEVEL, START_STATE, START_PLAYERS = 12345, nil, nil, nil
 if args then
   for i = 2, #args do
     if args[i] == "seed" then
@@ -52,6 +52,8 @@ if args then
       START_LEVEL = tonumber(args[i + 1])
     elseif args[i] == "state" then
       START_STATE = args[i + 1]
+    elseif args[i] == "players" then
+      START_PLAYERS = tonumber(args[i + 1])
     end
   end
 end
@@ -72,6 +74,11 @@ local HI_FILE = "roadfighter.hi"
 local G = S.new(SEED, score.hi_load(HI_FILE, 0))
 if START_LEVEL then
   G.level = math.max(1, math.min(C.NLEVELS, START_LEVEL))
+end
+-- `players <n>` jumps straight into a one- or two-player match, which is
+-- how a screenshot run reaches the split screen without the menu.
+if START_PLAYERS then
+  G.players = START_PLAYERS >= 2 and 2 or 1
 end
 
 -- `state <name>` skips the cards: the state machine is a plain table, so
@@ -145,10 +152,11 @@ local function ensure_level()
     car.y_speed = 0
     car.x_precision = 0
     car.y_precision = 0
+    -- The state is start_grid's business (it puts the cars in WAITING for
+    -- the countdown); setting DRIVING here would only be undone later.
+    -- The camera focus resets too, so a new level starts parked.
+    car.fy = M.FY_START
   end
-  -- The state is start_grid's business (it puts the cars in WAITING for the
-  -- countdown); setting DRIVING here would only be undone a few lines later.
-  G.fy = M.FY_START
   -- The original turns the remake extras on at startup (roadfighter.py:86),
   -- and tyre marks are one of them. A fresh level starts with a clean road.
   S.set_tyre_marks(G, true)
@@ -277,6 +285,7 @@ end
 -- Columns 1 and 2 are the same poses lit differently and are unused.
 local CAR_W, CAR_H = 32, 32
 local CAR_IMAGE = "img/car1.png"
+local CAR2_IMAGE = "img/car2.png"
 
 -- ---- Tyre marks ------------------------------------------------------
 -- The original paints marks into one persistent dx*dy surface and blits it
@@ -305,14 +314,14 @@ local function draw_tyre_marks(sx, sy, vp_w, vp_h)
   end
 end
 
-local function draw_player_car(car, sx, sy)
+local function draw_player_car(car, sx, sy, vp_w)
   if not car then
     return
   end
   local x = car.x - sx
   local y = car.y - sy
   -- off-screen is normal while the camera catches up
-  if x + CAR_W < 0 or x > 352 or y + CAR_H < 0 or y > H then
+  if x + CAR_W < 0 or x > vp_w or y + CAR_H < 0 or y > H then
     return
   end
 
@@ -333,8 +342,11 @@ local function draw_player_car(car, sx, sy)
     end
   end
 
+  -- Player 2 drives the other car (car2.png), which is the same 9-frame
+  -- strip in a different sheet (game.py:288-292).
   canvas.color = colors.white
-  canvas.image(x, y, CAR_IMAGE, 0, frame * CAR_H, CAR_W, CAR_H)
+  local sheet = car.slot == 2 and CAR2_IMAGE or CAR_IMAGE
+  canvas.image(x, y, sheet, 0, frame * CAR_H, CAR_W, CAR_H)
 end
 
 -- ---- The scoreboard --------------------------------------------------
@@ -359,7 +371,8 @@ local SPEED_BAR_X = SB_X + 28
 local FUEL_BAR_X = SB_X + 76
 local BAR_W = 32
 
-local function draw_bar(x, frac)
+local function draw_bar(x, frac, w)
+  w = w or BAR_W
   local h = math.floor(BAR_H * frac)
   if h <= 0 then
     return
@@ -368,7 +381,29 @@ local function draw_bar(x, frac)
     h = BAR_H
   end
   canvas.color = colors.white
-  canvas.rectangle(x, BAR_BOTTOM - h, BAR_W, h, true)
+  canvas.rectangle(x, BAR_BOTTOM - h, w, h, true)
+end
+
+-- The speed and fuel wells, one bar per player. The original divides the
+-- 33 px well between the players and leaves a 1 px gap between bars
+-- (roadfighter.py:294-309: width = (33 - n) // n, placed at
+-- (x + 28) + (width + 1) * j), with the players laid out right to left, so
+-- player 1's bar is the rightmost.
+local function draw_bars(well_x, values, scale)
+  local n = #values
+  if n == 0 then
+    return
+  end
+  local w = (33 - n) // math.max(1, n)
+  if w <= 0 then
+    return
+  end
+  for i = 1, n do
+    local frac = values[n - i + 1] / scale
+    if frac < 0 then frac = 0 end
+    if frac > 1 then frac = 1 end
+    draw_bar(well_x + (w + 1) * (i - 1), frac, w)
+  end
 end
 
 local function draw_scoreboard()
@@ -394,15 +429,17 @@ local function draw_scoreboard()
 
   -- speed and fuel wells: the bar heights are the same fractions the
   -- original uses, so a full tank is exactly as tall as its well
-  local speed_frac = 0
-  if G.car then
-    speed_frac = -G.car.y_speed / C.MAX_SPEED
+  local speeds, fuels = {}, {}
+  for i = 1, #G.cars do
+    speeds[i] = -G.cars[i].y_speed
+    fuels[i] = G.cars[i].fuel
   end
-  if speed_frac < 0 then speed_frac = 0 end
-  if speed_frac > 1 then speed_frac = 1 end
-  draw_bar(SPEED_BAR_X, speed_frac)
-  local fuel = (G.car and G.car.fuel or 0) / C.MAX_FUEL
-  draw_bar(FUEL_BAR_X, fuel)
+  if #speeds == 0 and G.car then
+    speeds[1] = -G.car.y_speed
+    fuels[1] = G.car.fuel
+  end
+  draw_bars(SPEED_BAR_X, speeds, C.MAX_SPEED)
+  draw_bars(FUEL_BAR_X, fuels, C.MAX_FUEL)
 end
 
 -- ---- The road's contents ---------------------------------------------
@@ -428,7 +465,7 @@ local function draw_object(o, sx, sy, vp_w, vp_h)
     -- The player is in the object list like everything else
     -- (game.py:190-192), so it draws here, in list order, rather than
     -- being special-cased after the loop.
-    draw_player_car(o, sx, sy)
+    draw_player_car(o, sx, sy, vp_w)
     return
   end
 
@@ -501,6 +538,36 @@ local function draw_objects(sx, sy, vp_w, vp_h)
   end
 end
 
+-- Paint one player's viewport. `vx` is where it starts on screen; the
+-- camera is computed per player, so two players each get their own scroll.
+local function draw_viewport(car, vx, vw, vh)
+  local sx, sy, fy = M.camera(LEVEL, car.x, car.y, car.y_speed, vw, vh,
+    car.fy or M.FY_START)
+  car.fy = fy
+  car.cam_x, car.cam_y = sx, sy
+
+  -- The viewport is painted in its own coordinate space: set the origin to
+  -- its corner, and every draw call below can pretend the viewport starts at
+  -- (0, 0). canvas.clip applies the origin too, so the clip rectangle is
+  -- given in the same local coordinates - the two cannot drift apart.
+  canvas.origin(vx, 0)
+  canvas.clip(0, 0, vw, vh)
+  canvas.color = colors.white
+  M.draw(LEVEL, sx, sy, vw, vh, function()
+    -- The original blits the tyre-mark surface between the middleground
+    -- and the objects (game.py:737-742), so the marks go here, under the
+    -- car and over the road.
+    draw_tyre_marks(sx, sy, vw, vh)
+    -- Then every object in the world, player included
+    -- (game.py:741-742). The car is in the list, so this paints it too;
+    -- draw_player_car is not called separately, which is why the original
+    -- has no special case either.
+    draw_objects(sx, sy, vw, vh)
+  end)
+  canvas.clip()
+  canvas.origin()
+end
+
 local function draw_playing()
   canvas.color = colors.black
   canvas.rectangle(0, 0, W, H, true)
@@ -511,43 +578,32 @@ local function draw_playing()
     return
   end
 
-  -- The play window: the Python's viewport is 352 px wide, one screen
-  -- tall, with the scoreboard on the right (playing_state.py:98-104).
-  local vp_w, vp_h = 352, H
+  -- The play area: the Python's viewport is 352 px wide, one screen tall,
+  -- with the scoreboard on the right (playing_state.py:98-104). Two
+  -- players split that width and each get their own camera
+  -- (game.py:690-698), with a one-pixel divider so the two views do not
+  -- bleed into each other.
+  local players = #G.cars > 0 and G.cars or (G.car and { G.car } or {})
+  local n = #players > 0 and #players or 1
+  local total = SB_X
+  local vw = total // n
+  local vh = H
 
-  -- Camera. The car starts at the bottom of the strip; until it moves the
-  -- camera parks where the original parks it (game.py:709-718).
-  local car = G.car
-  if car then
-    local sx, sy, fy = M.camera(LEVEL, car.x, car.y, car.y_speed, vp_w, vp_h, G.fy)
-    G.cam_x, G.cam_y = sx, sy
-    G.fy = fy
+  for i = 1, #players do
+    -- The original lays them out right to left: player 1 on the right of
+    -- the play area, player 2 on the left (game.py:692-698, `view.x -= dx`
+    -- after each draw).
+    local vx = (n - 1 - (i - 1)) * vw
+    local w = (n > 1) and (vw - 1) or vw
+    draw_viewport(players[i], vx, w, vh)
   end
-  local sx = G.cam_x or 0
-  local sy = G.cam_y or 0
 
-  -- The map draws itself: background, middleground, then whatever the
-  -- callback paints, then foreground - the original's order
-  -- (game.py:731-745). The car goes in the middle so it sits over the
-  -- road and under the roadside scenery.
-  --
-  -- White is the tint that leaves a picture untouched; canvas.image()
-  -- multiplies the canvas colour into the texture, so leaving it at the
-  -- black set above would draw the whole level black on black.
-  canvas.clip(0, 0, vp_w, vp_h)
-  canvas.color = colors.white
-  M.draw(LEVEL, sx, sy, vp_w, vp_h, function()
-    -- The original blits the tyre-mark surface between the middleground
-    -- and the objects (game.py:737-742), so the marks go here, under the
-    -- car and over the road.
-    draw_tyre_marks(sx, sy, vp_w, vp_h)
-    -- Then every object in the world, player included
-    -- (game.py:741-742). The car is in the list, so this paints it too;
-    -- draw_player_car is not called separately, which is why the original
-    -- has no special case either.
-    draw_objects(sx, sy, vp_w, vp_h)
-  end)
-  canvas.clip()
+  -- The divider, in the original's own colour: the 1 px gap it leaves
+  -- between viewports.
+  if n > 1 then
+    canvas.color = colors.black
+    canvas.rectangle(vw - 1, 0, 1, H, true)
+  end
 
   draw_scoreboard()
 end

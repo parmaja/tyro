@@ -252,19 +252,25 @@ function M.new_semaphore(x, y, L, frame_ids)
 end
 
 -- The starting grid (game.py:188-190, 292-295): a level with a semaphore
--- also drops eleven racers at the line, all waiting out the same countdown,
--- so the field pulls away together once the light goes green. The ten in a
--- column come from init_game, the one beside the player from the
--- constructor, and the player itself is registered after them - which is
--- the original's object order.
-function M.new_start_pack(L, start_delay)
+-- also drops ten racers in two columns at the line, all waiting out the
+-- same countdown, so the field pulls away together once the light goes
+-- green. The ten come from init_game; the player is registered after them,
+-- which is the original's object order.
+--
+-- The eleventh - one beside the player at (dx/2 + 14, dy - 128) - is
+-- one-player only (game.py:188: `if n_players == 1`). With two players
+-- that slot belongs to player 2, and dropping a racer there has the two of
+-- them spawn overlapping and spin each other out before the light changes.
+function M.new_start_pack(L, start_delay, n_players)
   local objs = {}
   local cx = L.dx // 2
   for _, offset_y in ipairs({ 176, 224, 272, 320, 368 }) do
     objs[#objs + 1] = M.new_enemy(1, cx - 30, L.dy - offset_y, start_delay)
     objs[#objs + 1] = M.new_enemy(1, cx + 14, L.dy - offset_y, start_delay)
   end
-  objs[#objs + 1] = M.new_enemy(1, cx + 14, L.dy - 128, start_delay)
+  if (n_players or 1) == 1 then
+    objs[#objs + 1] = M.new_enemy(1, cx + 14, L.dy - 128, start_delay)
+  end
   return objs
 end
 
