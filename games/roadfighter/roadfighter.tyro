@@ -117,6 +117,31 @@ end
 
 splash_card("loading...")
 
+-- ---- Fonts -----------------------------------------------------------
+-- The scoreboard's numbers get their own face. The engine starts on
+-- Terminus-18, 10 px per digit: drawing a five-digit score from the
+-- original's x+103 anchor pushed 50 px of ink off the 512 px screen.
+--
+-- The original renders its numbers with a 16 px Comic Sans, whose digits
+-- measure 8 px across and 10 px tall at this scale. Terminus-14 is the
+-- closest terminus face: 8 px advance, 7x10 ink. Terminus-12 was tried
+-- first and is a size too small next to the panel's own art.
+--
+-- These are declared up here, before the painters, because a `local`
+-- introduced further down is not visible to a closure defined above it -
+-- the scoreboard would read a nil global and font.use(nil) fails quietly.
+local SCORE_FONT = "terminus/ter-u14b.bdf"
+local SCORE_ADVANCE = 8
+local HOUSE_FONT = nil      -- the engine's own face, captured at startup
+local score_font_id = nil   -- Terminus-14, filled in below
+
+-- The engine starts on its own face; capture its id so the scoreboard can
+-- switch to Terminus-12 for the numbers and switch back afterwards. Both
+-- loads are queued, so by the first real frame the ids are live.
+HOUSE_FONT = font.current()
+score_font_id = font.load(SCORE_FONT)
+font.use(HOUSE_FONT)
+
 -- ---- The level ------------------------------------------------------
 -- Loading is deferred to the first update() that needs it, not done here:
 -- a module that big is a disk read plus a few thousand table entries, and
@@ -368,6 +393,21 @@ local SB_STRIP = "img/scoreboard_left.png"
 local SB_W = 145
 local SB_LEFT_W = 20
 
+-- The scoreboard's numbers get their own face. The engine starts on
+-- Terminus-18, which is 10 px per digit: a five-digit score is 50 px and
+-- the value window is 52, so it just fits but crowds the box, and the
+-- original's own 16 px Comic Sans is narrower still. Terminus-12 is 6 px
+-- per digit and leaves room for the widest score the game can show.
+--
+-- `SCORE_ADVANCE` is that 6 px advance. It is a constant rather than a
+-- textwidth() call on purpose: textwidth() reports the font the renderer
+-- is on, and font.use() is queued, so inside one draw() it would still be
+-- the previous frame's face.
+--
+-- SCORE_FONT, SCORE_ADVANCE, HOUSE_FONT and score_font_id are declared
+-- near the top of the file, before the splash, because the startup block
+-- loads the font and every painter below needs to see the same locals.
+
 -- The two bar wells, from the original's own bar rectangles: x+28 for
 -- speed, x+76 for fuel, both ending at y=367, both 112 px tall at full
 -- (roadfighter.py:294-309).
@@ -511,21 +551,34 @@ local function draw_scoreboard()
   -- the minimap window and the players' markers
   draw_minimap(panel_x, G.level >= 6)
 
-  -- The numbers sit in the panel's two windows (roadfighter.py:328-334):
-  -- the high score in green at x+103, y=21, the live score at x+103, y=64.
-  -- The original uses its own 16 px TTF; the built-in font is the stand-in,
-  -- so the numbers are placed on the same baseline but will not be
-  -- glyph-identical.
+  -- The numbers sit in the panel's two value bands (roadfighter.py:328-334).
+  -- The original right-aligns them at x+103, so the ink ends at the same
+  -- column whatever the score's length; render_score() blits at x - width.
+  --
+  -- The face is Terminus-14: 8 px advance, 7x10 ink, which is what the
+  -- original's 16 px Comic Sans measures at this scale. Its ink starts two
+  -- rows below the y passed to canvas.text, so the baselines are set to put
+  -- the digits in the middle of each band.
+  --
+  -- The width is digits * 8 rather than textwidth(), because textwidth()
+  -- reports the face the renderer is on and font.use() is queued: inside
+  -- one draw() it would still answer the previous frame's font.
+  font.use(score_font_id)
+  local digits = string.format("%d", G.hi)
   canvas.color = "00ff00"
-  canvas.text(panel_x + 103, 21, string.format("%d", G.hi))
+  canvas.text(panel_x + 103 - #digits * SCORE_ADVANCE, 26, digits)
 
   -- The live score cycles through the players, the way the original does
-  -- (roadfighter.py:329-334): the window shows one player's score at a
+  -- (roadfighter.py:329-334): the band shows one player's score at a
   -- time, changing every 32 ticks. Red for player 1, yellow for player 2.
   local slot = ((G.ticks >> 5) % n) + 1
   local shown = G.cars[slot] or G.car
+  digits = string.format("%d", shown and shown.score or 0)
   canvas.color = slot == 1 and "ff0000" or "ffff00"
-  canvas.text(panel_x + 103, 64, string.format("%d", shown and shown.score or 0))
+  canvas.text(panel_x + 103 - #digits * SCORE_ADVANCE, 68, digits)
+
+  -- back to the house font for everything after the panel
+  font.use(HOUSE_FONT)
 
   -- The left strip, one-player only (roadfighter.py:336-339): it fills
   -- the 16 px between the screen edge and the play area, and slides with

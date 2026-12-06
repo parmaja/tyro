@@ -803,8 +803,29 @@ alternate eight-tick blocks and clamped to the track by `M.positions`
 (`game.py:383-387`). `canvas.image` tints by `canvas.color`, so the
 minicars have to set white first or the score text's red leaves them black.
 
-Still a stand-in: the scoreboard font. The original ships a 16 px TTF; the
-built-in font sits on the same baseline but is not glyph-identical.
+The scoreboard's numbers got their own face. The original renders them with
+a 16 px Comic Sans, right-aligned at `x + 103` (`roadfighter.py:328-334` -
+`render_score` blits at `x - width`). The port had been drawing them
+*left*-aligned from that anchor in the engine's default Terminus-18, which
+is 10 px per digit: a five-digit score ran 50 px past the anchor and off the
+edge of the 512 px screen, so the number was clipped and unreadable.
+
+Terminus-14 (`bin/assets/terminus/ter-u14b.bdf`) is the face that matches
+the original's metrics - 8 px advance, 7x10 ink, where Comic Sans measures
+8 px and 10 px tall at this scale. The advance is a constant
+(`SCORE_ADVANCE = 8`) rather than a `textwidth()` call, because
+`textwidth()` reports the face the renderer is currently on and `font.use()`
+is queued: inside one `draw()` it would still answer the previous frame's
+font. `canvas.text` is not queued that way and does use the new face in the
+same frame.
+
+Two traps worth remembering. A `local` declared *below* a closure is
+invisible to it - it resolves to a nil global, and `font.use(nil)` fails
+quietly, so the numbers kept drawing in the old face. The font constants and
+`score_font_id` therefore sit above the painters, near the top of the file.
+And the value *band* in `scoreboard.png` is panel-relative x 23..112, not
+the 18 px box the label's rule suggests: the label art is baked into the
+rows above it, so a wide score has the whole band to run into.
 
 ### Phase 7 — States + audio (1 session)
 
