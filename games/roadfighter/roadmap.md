@@ -860,6 +860,15 @@ the road with fuel (`y >= -32 and fuel > 0` cancels, `y < -32` sets). That is
 `step_playing`'s `completed` scan now, and `G.reached_end` latches so the
 sting fires once.
 
+**Crossing the line also had to advance the level**, which nothing did -
+the game sat on level 1 forever, so "plays through 6 levels" was not
+actually true. Finishing level *n* increments `G.level` and returns to the
+interlevel card (`playing_state.py:66-71`); finishing level 6 ends the game,
+because there is no seventh map to load. `ensure_level()` already keys on
+`G.level`, so the new map builds itself on the card's first playing tick.
+The latch is cleared when the card starts (`step_interlevel`), or the second
+finish would be swallowed as a repeat of the first.
+
 Two things worth remembering about verifying audio here. A bad music path
 does **not** surface: `TRayLibSound.PlayMusicFile` raises, but `ProcessQueue`
 catches it and only logs `EX-QUEUE`, and even that did not reach the console

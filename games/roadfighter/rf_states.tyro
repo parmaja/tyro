@@ -527,6 +527,9 @@ local function step_interlevel(G)
     for i = 1, #G.cars do
       G.cars[i].fuel = C.MAX_FUEL
     end
+    -- The crossing that brought us here latched reached_end; clear it so
+    -- the *next* finish is seen as a new one.
+    G.reached_end = nil
     -- The "get ready" sting plays once and does not loop
     -- (interlevel_state.py:30 - Sound_create_music("sound/start", 0)).
     -- It replaces the menu theme, which the original releases on the way in.
@@ -1245,6 +1248,19 @@ local function step_playing(G)
     G.reached_end = true
     G.music = "levelcomplete"
     G.music_volume = 1.0
+    -- Crossing the line ends the level, not the match: the original
+    -- increments current_level and returns to the interlevel card
+    -- (playing_state.py:66-71). The card then rebuilds the world for the
+    -- new level on its first playing tick.
+    G.level = G.level + 1
+    if G.level > C.NLEVELS then
+      -- the sixth level's finish is the end of the game: there is no
+      -- seventh map, so fall through to the gameover card rather than
+      -- asking ensure_level for a level that does not exist
+      G.level = C.NLEVELS
+      return C.GAMEOVER_STATE
+    end
+    return C.INTERLEVEL_STATE
   end
 
   -- Game over when no player can keep going: every car is out of fuel and
