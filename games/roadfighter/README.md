@@ -95,7 +95,8 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 4 | enemies, obstacles, fuel, collisions, the standing start | **done** |
 | 5 | two players: per-player fuel/score/input, split viewport | **done** |
 | 6 | HUD: scoreboard geometry, minimap, per-player score | **done** |
-| 7 | the rest: options, replay, audio | |
+| 7 | audio, music, level progression, persisted high score | **done** |
+| 8 | polish: replay, 60 fps budget, README | |
 
 The level renderer is not a placeholder: all six maps are baked from the
 original art and drawn quad-for-quad, and each one is **pixel-exact** against an
