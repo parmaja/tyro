@@ -924,6 +924,19 @@ local function drain_music()
   music.volume = G.music_volume or 1.0
 end
 
+-- ---- High score ------------------------------------------------------
+-- The original keeps `high_score` in memory and starts every run from 0
+-- (roadfighter.py:57), so a player's best is lost with the window. This
+-- keeps it on disk instead - score.hi_save writes only when the number is
+-- a genuine new best and answers the best either way, so it is safe to call
+-- on every gameover and on the way out.
+local hi_saved = 0
+local function save_high_score()
+  if G.hi and G.hi > hi_saved then
+    hi_saved = score.hi_save(HI_FILE, G.hi)
+  end
+end
+
 -- ---- The frame -------------------------------------------------------
 -- The accumulator: dt arrives at the render rate (60 Hz), the simulation
 -- consumes exact 27 ms slices. The catch-up is capped so a hitch cannot
@@ -945,6 +958,7 @@ function update(dt)
   end
 
   if keyboard.pressed(K.GLOBAL_QUIT) then
+    save_high_score()
     exit()
   end
 
@@ -955,9 +969,16 @@ function update(dt)
       -- no map to drive on: stay put rather than scroll into nothing
     end
     -- S.step rolls the input snapshot itself, at the end of the tick.
+    local was = G.state
     if not S.step(G) then
+      save_high_score()
       exit()          -- the game asked to quit (menu -> QUIT)
       return
+    end
+    -- the score is final the moment the gameover card comes up, so this is
+    -- the natural place to persist it
+    if G.state == C.GAMEOVER_STATE and was ~= C.GAMEOVER_STATE then
+      save_high_score()
     end
     acc = acc - STEP
     steps = steps + 1

@@ -834,8 +834,8 @@ rows above it, so a wide score has the whole band to run into.
       note below on what Phase 7 actually had left to do
 - [x] All SFX via `sound.load`/`sound.play` on the original `sound/*.ogg`/`*.wav`
 - [x] Music via `music.play(file, true)` — the E8 loop flag
-- [ ] Fade transitions (`world.color` alpha rects)
-- [ ] High scores via `score.hi_load` / `hi_save`
+- [x] Fade transitions (`world.color` alpha rects)
+- [x] High scores via `score.hi_load` / `hi_save`
 - **Accept:** the whole game loop plays through 6 levels with sound.
 
 **Audio is in.** The simulation never touches the audio device. It writes
@@ -868,6 +868,20 @@ were right. `temp/probe_audiofiles.tyro` reads the 21 files instead. And
 `openfile()` resolves against the *script's* directory, not the working
 directory, so that probe reports every file missing when run from `temp/`;
 it has to be run from `games/roadfighter/`.
+
+**Fades were already there.** The presentation and Konami cards fade with
+`fade_black()` (a black rect at a `canvas.alpha`), which is what the
+original's `surface_fader()` does for a uniform fade - it blends a cached
+black overlay rather than touching pixels.
+
+**The high score is a deliberate departure.** The original keeps
+`high_score` in memory and starts every run from 0 (`roadfighter.py:57`), so
+a player's best dies with the window. This persists it: `score.hi_load` at
+startup, `score.hi_save` when the gameover card comes up and on the way out.
+`hi_save` writes only when the number is a genuine new best and answers the
+best either way, so calling it repeatedly is safe. A score of 0 is never
+written - that would only litter the folder on a run that never played.
+`roadfighter.hi` is gitignored: it is per-machine state, not source.
 
 ### Phase 8 — Polish + optimisation (1 session)
 

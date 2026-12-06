@@ -1,0 +1,4 @@
+# Runtime state, written by the game as it is played - never committed.
+# roadfighter.hi holds the persisted high score: score.hi_save writes it
+# when a run beats the record, so it differs per machine.
+roadfighter.hi
