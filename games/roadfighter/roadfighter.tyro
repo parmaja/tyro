@@ -845,6 +845,27 @@ local SOUND_FILES = {
   greenlight = "sound/greenlight.ogg",
   carstart  = "sound/car_start.ogg",
   caradvance = "sound/car_pass.ogg",
+  fuelempty = "sound/fuelempty.ogg",
+  horn      = "sound/horn.ogg",
+  menumove  = "sound/menu_move.wav",
+  menuselect = "sound/menu_select.ogg",
+}
+
+-- The music tracks, by the names the simulation uses. Each entry is the
+-- file and whether it loops: the menu and the two level themes run until
+-- something replaces them, the stings play once.
+--
+-- The original distinguishes these by the second argument of
+-- Sound_create_music(file, loops) - -1 loops, 0 plays once.
+local MUSIC_FILES = {
+  menu          = { file = "sound/menu_theme.ogg",    loop = true  },
+  theme1        = { file = "sound/game_theme.ogg",    loop = true  },
+  theme2        = { file = "sound/game_theme2.ogg",   loop = true  },
+  start         = { file = "sound/start.ogg",         loop = false },
+  levelcomplete = { file = "sound/levelcomplete.ogg", loop = false },
+  gameover      = { file = "sound/gameover.ogg",      loop = false },
+  logo_in       = { file = "sound/logo_in.ogg",       loop = false },
+  logo_out      = { file = "sound/logo_out.ogg",      loop = false },
 }
 
 local sounds_loaded = false
@@ -875,6 +896,32 @@ local function drain_sounds()
   for i = #events, 1, -1 do
     events[i] = nil
   end
+end
+
+-- ---- Music ------------------------------------------------------------
+-- The simulation says which track should be playing, not which to start, so
+-- this compares against what is actually running and only touches the
+-- device when they differ. That makes the whole thing idempotent: a state
+-- that sets G.music every tick costs nothing, and a replay (which drives
+-- the simulation with no window) simply never calls this.
+local music_now = nil
+
+local function drain_music()
+  local want = G.music
+  if want ~= music_now then
+    music_now = want
+    if want == nil then
+      music.stop()
+    else
+      local track = MUSIC_FILES[want]
+      if track then
+        music.play(track.file, track.loop)
+      end
+    end
+  end
+  -- the level fades its theme out on the last stretch, so the volume is a
+  -- live value rather than something set once with the track
+  music.volume = G.music_volume or 1.0
 end
 
 -- ---- The frame -------------------------------------------------------
@@ -921,6 +968,7 @@ function update(dt)
 
   update_engine_audio()
   drain_sounds()
+  drain_music()
 end
 
 function draw()

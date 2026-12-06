@@ -829,13 +829,45 @@ rows above it, so a wide score has the whole band to run into.
 
 ### Phase 7 — States + audio (1 session)
 
-- [ ] Presentation, konami code, menu (with key redefinition), interlevel,
-      gameover
-- [ ] All SFX via `sound.load`/`sound.play` on the original `sound/*.ogg`/`*.wav`
-- [ ] Music via `music.play(file, true)` — the E8 loop flag
+- [x] Presentation, konami code, menu (with key redefinition), interlevel,
+      gameover — the six states were already simulated and painted; see the
+      note below on what Phase 7 actually had left to do
+- [x] All SFX via `sound.load`/`sound.play` on the original `sound/*.ogg`/`*.wav`
+- [x] Music via `music.play(file, true)` — the E8 loop flag
 - [ ] Fade transitions (`world.color` alpha rects)
 - [ ] High scores via `score.hi_load` / `hi_save`
 - **Accept:** the whole game loop plays through 6 levels with sound.
+
+**Audio is in.** The simulation never touches the audio device. It writes
+down what should be heard - `G.sound_events` for one-shots, `G.music` /
+`G.music_volume` for the track - and `roadfighter.tyro` drains both. That is
+what keeps a probe and a replay headless and silent, and it is why the
+music layer is idempotent: `drain_music()` compares the wanted track against
+what is actually playing and only touches the device when they differ, so a
+state may set `G.music` on every tick for free.
+
+| State | Track | Loops |
+| --- | --- | --- |
+| menu | `menu_theme.ogg` | yes |
+| interlevel | `start.ogg` | no |
+| playing | `game_theme.ogg` (odd levels) / `game_theme2.ogg` (even) | yes |
+| gameover | `gameover.ogg` | no |
+| — (on crossing the line) | `levelcomplete.ogg` | no |
+
+Level completion was the one piece of simulation genuinely missing, and the
+sting needed it: `game.py:393-400` completes a level when no car is left on
+the road with fuel (`y >= -32 and fuel > 0` cancels, `y < -32` sets). That is
+`step_playing`'s `completed` scan now, and `G.reached_end` latches so the
+sting fires once.
+
+Two things worth remembering about verifying audio here. A bad music path
+does **not** surface: `TRayLibSound.PlayMusicFile` raises, but `ProcessQueue`
+catches it and only logs `EX-QUEUE`, and even that did not reach the console
+in testing - so a run with no errors proves nothing about whether the paths
+were right. `temp/probe_audiofiles.tyro` reads the 21 files instead. And
+`openfile()` resolves against the *script's* directory, not the working
+directory, so that probe reports every file missing when run from `temp/`;
+it has to be run from `games/roadfighter/`.
 
 ### Phase 8 — Polish + optimisation (1 session)
 
