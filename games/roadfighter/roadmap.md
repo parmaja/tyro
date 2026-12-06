@@ -765,14 +765,14 @@ driving off the line instantly while level 1 waited out the countdown.
 
 - [x] `canvas.clip` split viewports for 1 and 2 players
 - [x] Player 2 input, per-player camera
-- [ ] Scoreboard panel, speed bars, fuel gauge, minimap, per-player score
+- [x] Scoreboard panel, speed bars, fuel gauge, minimap, per-player score
 - **Accept:** 2-player split screen is correct, HUD readable, nothing bleeds
   across viewports.
 
-**Done so far.** The split is in (`8f56b2b`): the play area divides
-right-to-left with player 1 on the right, a 1 px divider, and each view
-scrolled by its own camera. `fy` moved onto the car, because it is eased
-over three frames and two cameras cannot share one smoothed value.
+**Done.** The split is in (`8f56b2b`): the play area divides right-to-left
+with player 1 on the right, a 1 px divider, and each view scrolled by its
+own camera. `fy` moved onto the car, because it is eased over three frames
+and two cameras cannot share one smoothed value.
 
 The clip needed an engine feature. `canvas.clip` takes absolute screen
 coordinates while the draw calls do not, so the two viewports could not be
@@ -785,9 +785,26 @@ table carrying its slot as `__slot`, and `player_slot` / `keys_for` in
 `rf_states` routing each car its own keys. A scripted table may carry
 per-slot fields (`fire2`, `left2`) for replays and probes.
 
-The HUD half is still open: the scoreboard's speed and fuel wells already
-divide between the players the way the original does, but the minimap, the
-panel polish and the per-player score presentation are not done.
+The HUD is `e80e8a9`, and it turned up a geometry bug that had been there
+since the panel was first drawn. The panel is not at a fixed x: the
+original puts it at `desired_scoreboard_x`, the screen width minus 144 for
+one player and minus 128 for two (`interlevel_state.py:45`), so 368 and 384
+on a 512 px screen. The play area is what is left over
+(`playing_state.py:100-104`) — a fixed 352 px view for one player starting
+at x=16, with `scoreboard_left.png` filling the gap, and the whole 384 px
+split 191/191 for two. The port had 352 and 0 for both, which left a 16 px
+black band down the right edge and made the 2P views 176 px instead of 191.
+`layout(n)` now computes all of it once and both the painter and the
+viewport split read it.
+
+The minimap is the window picture (`s_board11p`/`12p`, or the 2x variants
+once level 6 is in sight) plus one minicar per player, blinking on
+alternate eight-tick blocks and clamped to the track by `M.positions`
+(`game.py:383-387`). `canvas.image` tints by `canvas.color`, so the
+minicars have to set white first or the score text's red leaves them black.
+
+Still a stand-in: the scoreboard font. The original ships a 16 px TTF; the
+built-in font sits on the same baseline but is not glyph-identical.
 
 ### Phase 7 — States + audio (1 session)
 

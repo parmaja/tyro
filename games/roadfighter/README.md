@@ -94,7 +94,8 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 3 | the player car: physics, all 7 states, sprites, scoreboard, tyre marks | **done** |
 | 4 | enemies, obstacles, fuel, collisions, the standing start | **done** |
 | 5 | two players: per-player fuel/score/input, split viewport | **done** |
-| 6 | the rest: HUD polish, minimap, options, replay | |
+| 6 | HUD: scoreboard geometry, minimap, per-player score | **done** |
+| 7 | the rest: options, replay, audio | |
 
 The level renderer is not a placeholder: all six maps are baked from the
 original art and drawn quad-for-quad, and each one is **pixel-exact** against an
@@ -118,6 +119,16 @@ accelerator held from tick 0 and reports every column identical.
 Two players are verified by `temp/probe_2pkeys.tyro`, which drives both cars
 from one scripted table with per-slot fields and checks that fire, left and
 right each move only their own car.
+
+The HUD's geometry is not a constant, and that is easy to get wrong. The
+panel sits at `desired_scoreboard_x` — the screen width minus 144 for one
+player, minus 128 for two (`interlevel_state.py:45`) — and the play area is
+whatever is left (`playing_state.py:100-104`): 352 px from x=16 for one
+player, with `scoreboard_left.png` in the gap, and 384 px split 191/191 for
+two. The minimap window is a picture per player count and level, with one
+blinking minicar per player plotted from `M.positions`
+(`temp/probe_minimap.tyro` checks the clamping and that both markers land
+inside the window).
 
 What is still a placeholder: the scoreboard font — the original ships its own
 16 px TTF and the built-in font is used instead.
