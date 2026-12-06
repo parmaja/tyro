@@ -520,11 +520,11 @@ is affected.
 
 Concretely:
 
-- [ ] Add `games/roadfighter/LICENSE` = GPLv2 (copy of the Python project's).
-- [ ] Add a `README.md` note: "Road Fighter — GPLv2. Uses the Tyro engine
+- [x] Add `games/roadfighter/LICENSE` = GPLv2 (copy of the Python project's).
+- [x] Add a `README.md` note: "Road Fighter — GPLv2. Uses the Tyro engine
       (MIT). Original game © its authors."
-- [ ] Do **not** touch the root `LICENSE` (MIT).
-- [ ] Keep the port's Lua in `games/roadfighter/` so the licence boundary is a
+- [x] Do **not** touch the root `LICENSE` (MIT).
+- [x] Keep the port's Lua in `games/roadfighter/` so the licence boundary is a
       directory boundary. Engine patches stay generic (see §4) and carry no
       Road Fighter code, so they remain MIT.
 
