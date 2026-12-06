@@ -892,6 +892,24 @@ best either way, so calling it repeatedly is safe. A score of 0 is never
 written - that would only litter the folder on a run that never played.
 `roadfighter.hi` is gitignored: it is per-machine state, not source.
 
+Phase 7 verification (all in `temp/`):
+
+| Probe | Result |
+|-------|--------|
+| `probe_music.tyro` | every state asks for the right track (menu, start, theme1/theme2 by level parity, gameover) |
+| `probe_levelcomplete.tyro` | the `game.py:393-400` rule in all three cases - crossed, still driving, dry but short |
+| `probe_levels.tyro` | levels 1-5 advance by one to the interlevel card, level 6 ends the game, the latch clears |
+| `probe_alllevels.tyro` | all six baked maps load, build a world, and render geometry with the right theme |
+| `probe_loop.tyro` | menu -> interlevel -> playing with a real map, driven by `K.script` |
+| `probe_audiofiles.tyro` | 21 sound/music paths resolve from `games/roadfighter/` |
+| `probe_hiscore.tyro` | the `score.hi_*` round trip, and a lower score not clobbering the champion |
+
+`probe_audiofiles` and `probe_hiscore` must be run **from
+`games/roadfighter/`**, not from `temp/`: `openfile()` and the `.hi` file
+resolve against the script's own directory, so from `temp/` the first
+reports all 21 files missing and the second writes its champion file in the
+wrong place.
+
 ### Phase 8 — Polish + optimisation (1 session)
 
 - [ ] Profile each phase; keep ≥60 fps render with 2 players (sim stays 37 Hz)
