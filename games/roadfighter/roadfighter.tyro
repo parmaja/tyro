@@ -351,25 +351,41 @@ end
 
 -- ---- The scoreboard --------------------------------------------------
 -- The original's right-hand panel (roadfighter.py:279-339). The panel is
--- a real 145x384 picture, not painted boxes: it carries the HIS CORE and
--- SCORE frames, the level window and the SPEED/FUEL wells, and the numbers
--- and bars are drawn on top of it.
+-- a real 145x384 picture, not painted boxes: it carries the HISCORE and
+-- SCORE frames, the minimap window and the SPEED/FUEL wells, and the
+-- numbers and bars are drawn on top of it.
 --
--- The panel starts at x=352 and is 145 wide, so it overruns the 512 px
--- screen by 15 px; the original tiles its last column to fill the gap
--- (roadfighter.py:284-288), which is invisible here because that column is
--- flat colour.
-local SB_X = 352
+-- Where it sits is not a constant. `desired_scoreboard_x` is the screen
+-- width minus 144 for one player and minus 128 for two
+-- (interlevel_state.py:45), i.e. 368 and 384 on a 512 px screen, and the
+-- play area is what is left over: 352 px for one player (starting at
+-- x=16, behind the scoreboard_left strip) and 384 px split in two for
+-- two (playing_state.py:100-104). The panel is 145 wide, so at 368 it
+-- overruns the screen by 1 px and at 384 by 17; the original tiles its
+-- last column across the gap (roadfighter.py:284-288).
 local SB_IMAGE = "img/scoreboard.png"
+local SB_STRIP = "img/scoreboard_left.png"
+local SB_W = 145
+local SB_LEFT_W = 20
 
--- The two bar wells, in screen coordinates, from the original's own bar
--- rectangles: x+28 for speed, x+76 for fuel, both ending at y=367, both
--- 112 px tall at full (roadfighter.py:294-309).
+-- The two bar wells, from the original's own bar rectangles: x+28 for
+-- speed, x+76 for fuel, both ending at y=367, both 112 px tall at full
+-- (roadfighter.py:294-309).
 local BAR_H = 112
 local BAR_BOTTOM = 367
-local SPEED_BAR_X = SB_X + 28
-local FUEL_BAR_X = SB_X + 76
 local BAR_W = 32
+
+-- Where the panel starts for this many players, and how wide the play
+-- area is: the original's own arithmetic, in one place.
+local function layout(n)
+  local desired = W - (n > 1 and 128 or 144)
+  if n > 1 then
+    return desired, desired, 0
+  end
+  -- one player: the play area is a fixed 352 px, so it starts at
+  -- desired - 352 and the strip fills the gap to the left of it
+  return desired, 352, desired - 352
+end
 
 local function draw_bar(x, frac, w)
   w = w or BAR_W
@@ -406,26 +422,77 @@ local function draw_bars(well_x, values, scale)
   end
 end
 
-local function draw_scoreboard()
-  -- the panel
-  canvas.color = colors.white
-  canvas.image(SB_X, 0, SB_IMAGE)
+-- ---- The minimap -----------------------------------------------------
+-- The track diagram in the panel's window (roadfighter.py:311-325). The
+-- window is a picture, not a drawing: s_board11p.png for one player on
+-- levels 1-5, s_board12p.png for two, and the 2x variants once the goal
+-- is in sight (interlevel_state.py:38-43 picks them by level and player
+-- count). They are all 55x143 and go at (panel_x + 41, 97).
+local MINIMAP_Y = 97
+local MINIMAP_W, MINIMAP_H = 55, 143
+local MINIMAP_IMAGE = {
+  [1] = { [false] = "img/s_board11p.png", [true] = "img/s_board21p.png" },
+  [2] = { [false] = "img/s_board12p.png", [true] = "img/s_board22p.png" },
+}
 
-  -- The numbers sit in the panel's two windows (roadfighter.py:328-334):
-  -- the high score in green at x+103, y=21, the live score in red at
-  -- x+103, y=64. The original uses its own 16 px TTF; the built-in font
-  -- is the stand-in, so the numbers are placed on the same baseline but
-  -- will not be glyph-identical.
-  canvas.color = "00ff00"
-  canvas.text(SB_X + 103, 21, string.format("%d", G.hi))
-  -- The live score cycles through the players when there are two, the way
-  -- the original does (roadfighter.py:329-334): every 32 ticks the colour
-  -- moves to the next player. Red for player 1, yellow for player 2.
+-- The minicars are 9 px wide: the PNG is 18 wide and the tile takes half
+-- of it (roadfighter.py:119-120, `w // 2`).
+local MINICAR_W, MINICAR_H = 9, 16
+local MINICAR_IMAGE = { "img/minicar1.png", "img/minicar2.png" }
+
+-- The minimap window, then the cars plotted down it. The original blits
+-- the window and fades it in over 25 ticks (roadfighter.py:311-315); the
+-- port has no per-image fade, so the window simply appears.
+--
+-- The cars only show on every other eight-tick block
+-- (roadfighter.py:317: `((state_timmer >> 3) & 0x01) != 0`), which is what
+-- makes them blink rather than slide. Player 1's marker is minicar1,
+-- everyone else's minicar2.
+local function draw_minimap(panel_x, goal_near)
   local n = #G.cars > 0 and #G.cars or 1
-  local slot = ((G.ticks >> 5) % n) + 1
-  local shown = G.cars[slot] or G.car
-  canvas.color = slot == 1 and "ff0000" or "ffff00"
-  canvas.text(SB_X + 103, 64, string.format("%d", shown and shown.score or 0))
+  canvas.color = colors.white
+  canvas.image(panel_x + 41, MINIMAP_Y,
+    MINIMAP_IMAGE[n > 1 and 2 or 1][goal_near == true])
+
+  if ((G.ticks >> 3) & 1) == 0 then
+    return
+  end
+  local positions = S.positions(G)
+  if #positions == 0 then
+    return
+  end
+  -- The original centres the row of markers on the window:
+  -- car_x = x + 68 + n * w // 2 - w, then one step left per player, so
+  -- player 1 is the rightmost marker (roadfighter.py:321-325). Note this
+  -- uses the panel's own x (`x`), not panel_x + 41.
+  local car_x = panel_x + 68 + #positions * MINICAR_W // 2 - MINICAR_W
+  for i = 1, #positions do
+    local car_y = math.floor(108 + positions[i] * (121 - MINICAR_H))
+    -- White, or the blit comes out tinted: canvas.image multiplies by
+    -- canvas.color, and the score text above leaves red or yellow behind.
+    canvas.color = colors.white
+    canvas.image(car_x, car_y, MINICAR_IMAGE[i == 1 and 1 or 2],
+      0, 0, MINICAR_W, MINICAR_H)
+    car_x = car_x - MINICAR_W
+  end
+end
+
+local function draw_scoreboard()
+  local n = #G.cars > 0 and #G.cars or 1
+  local panel_x = layout(n)
+
+  -- the panel, plus the last column tiled across the overrun
+  -- (roadfighter.py:282-288)
+  canvas.color = colors.white
+  canvas.image(panel_x, 0, SB_IMAGE)
+  for x = panel_x + SB_W, W - 1 do
+    canvas.image(x, 0, SB_IMAGE, SB_W - 1, 0, 1, H)
+  end
+
+  -- The original's own order (roadfighter.py:282-339): panel, then the
+  -- bars, then the minimap window and its markers, then the two score
+  -- windows, then the left strip. Only the numbers are last, so a score
+  -- can never be painted over.
 
   -- speed and fuel wells: the bar heights are the same fractions the
   -- original uses, so a full tank is exactly as tall as its well
@@ -438,8 +505,35 @@ local function draw_scoreboard()
     speeds[1] = -G.car.y_speed
     fuels[1] = G.car.fuel
   end
-  draw_bars(SPEED_BAR_X, speeds, C.MAX_SPEED)
-  draw_bars(FUEL_BAR_X, fuels, C.MAX_FUEL)
+  draw_bars(panel_x + 28, speeds, C.MAX_SPEED)
+  draw_bars(panel_x + 76, fuels, C.MAX_FUEL)
+
+  -- the minimap window and the players' markers
+  draw_minimap(panel_x, G.level >= 6)
+
+  -- The numbers sit in the panel's two windows (roadfighter.py:328-334):
+  -- the high score in green at x+103, y=21, the live score at x+103, y=64.
+  -- The original uses its own 16 px TTF; the built-in font is the stand-in,
+  -- so the numbers are placed on the same baseline but will not be
+  -- glyph-identical.
+  canvas.color = "00ff00"
+  canvas.text(panel_x + 103, 21, string.format("%d", G.hi))
+
+  -- The live score cycles through the players, the way the original does
+  -- (roadfighter.py:329-334): the window shows one player's score at a
+  -- time, changing every 32 ticks. Red for player 1, yellow for player 2.
+  local slot = ((G.ticks >> 5) % n) + 1
+  local shown = G.cars[slot] or G.car
+  canvas.color = slot == 1 and "ff0000" or "ffff00"
+  canvas.text(panel_x + 103, 64, string.format("%d", shown and shown.score or 0))
+
+  -- The left strip, one-player only (roadfighter.py:336-339): it fills
+  -- the 16 px between the screen edge and the play area, and slides with
+  -- the panel as it enters.
+  if n == 1 then
+    canvas.color = colors.white
+    canvas.image(-SB_LEFT_W + (panel_x - 352), 0, SB_STRIP)
+  end
 end
 
 -- ---- The road's contents ---------------------------------------------
@@ -578,14 +672,14 @@ local function draw_playing()
     return
   end
 
-  -- The play area: the Python's viewport is 352 px wide, one screen tall,
-  -- with the scoreboard on the right (playing_state.py:98-104). Two
-  -- players split that width and each get their own camera
-  -- (game.py:690-698), with a one-pixel divider so the two views do not
-  -- bleed into each other.
+  -- The play area: where it starts and how wide it is both depend on the
+  -- player count (playing_state.py:100-104). One player gets a fixed
+  -- 352 px view starting at x=16, the gap behind the scoreboard_left
+  -- strip; two players get the whole 384 px to the left of the panel and
+  -- split it (game.py:690-698), one pixel short each so a divider shows.
   local players = #G.cars > 0 and G.cars or (G.car and { G.car } or {})
   local n = #players > 0 and #players or 1
-  local total = SB_X
+  local _, total, play_x = layout(n)
   local vw = total // n
   local vh = H
 
@@ -593,7 +687,7 @@ local function draw_playing()
     -- The original lays them out right to left: player 1 on the right of
     -- the play area, player 2 on the left (game.py:692-698, `view.x -= dx`
     -- after each draw).
-    local vx = (n - 1 - (i - 1)) * vw
+    local vx = play_x + (n - 1 - (i - 1)) * vw
     local w = (n > 1) and (vw - 1) or vw
     draw_viewport(players[i], vx, w, vh)
   end
@@ -602,7 +696,7 @@ local function draw_playing()
   -- between viewports.
   if n > 1 then
     canvas.color = colors.black
-    canvas.rectangle(vw - 1, 0, 1, H, true)
+    canvas.rectangle(play_x + vw - 1, 0, 1, H, true)
   end
 
   draw_scoreboard()

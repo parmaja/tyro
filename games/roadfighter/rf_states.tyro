@@ -1226,6 +1226,37 @@ local function step_playing(G)
   return C.PLAYING_STATE
 end
 
+-- ---- The HUD's view of the players -----------------------------------
+-- game.py:375-391 hands the scoreboard the focusing objects' speeds,
+-- fuels, scores and positions. Only the positions need arithmetic, so only
+-- they live here; the other three are read straight off the cars by the
+-- painter. Keeping it in the simulation rather than the painter means a
+-- probe can check the numbers without opening a window.
+
+-- How far down the road each player is, as a fraction, for the minimap
+-- (game.py:383-387): the raw ratio is clamped to 0..1, because a car
+-- reversed off the top of the map would otherwise plot above the track and
+-- one past the finish would plot below it.
+--
+-- The divisor is `dy - 48`, not `dy`: the last 48 px of the strip are
+-- behind the start line, so the map's own length is the usable range.
+function M.positions(G)
+  local out = {}
+  local map = G.world and G.world.map
+  local span = (map and map.dy or 0) - 48
+  local cars = #G.cars > 0 and G.cars or (G.car and { G.car } or {})
+  for i = 1, #cars do
+    local pos = 0
+    if span > 0 then
+      pos = cars[i].y / span
+    end
+    if pos < 0 then pos = 0 end
+    if pos > 1 then pos = 1 end
+    out[i] = pos
+  end
+  return out
+end
+
 -- ---- Game over -------------------------------------------------------
 -- Holds for GAMEOVER_TIME and then returns to the menu; any key after a
 -- few ticks skips the wait. The high score is banked on entry.
