@@ -69,10 +69,20 @@ Lazarus or Delphi
 
 ## Fonts ##
 
+`bin/assets/ComputerPixel-7-8.bdf` is extracted from the bundled
+`computer_pixel.fon` with `tools/fon2bdf.py`; `tools/fon_verify_bdf.py`
+re-checks every glyph against the source, and
+`tests/computerpixel_font_test.tyro` loads it through the engine and checks
+the metrics (8x15 cell, ascent 12, descent 3, 95-glyph ASCII bake).
+
 Thanks for
 
 https://pixelfonts.org/#116
 
+https://github.com/Tecate/bitmap-fonts/tree/master
+
 https://github.com/IT-Studio-Rech/bdf-fonts
 
 https://forums.adafruit.com/viewtopic.php?t=203655
+
+https://ha1tch.github.io/bdf-fonts/font_catalogue.html

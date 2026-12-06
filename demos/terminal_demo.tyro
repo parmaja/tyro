@@ -14,6 +14,8 @@
 
 -- The console starts hidden. Show it with a 60x20 character grid.
 window.show()
+font.load('ComputerPixel-8x16.bdf')
+--font.load('ComputerPixel-7-8.bdf')
 console.show(60, 20)
 
 println("Welcome to Tyro Terminal!")
