@@ -177,14 +177,15 @@ section is for when one of them changes.
 
 Two kinds of file are generated. **The maps:** `maps/levelN.mg2` is the
 original Mappy map, and `maps/levelN.lua` is the baked form `rf_map.tyro`
-requires. **The sprites:** the original sheets pack three columns into every
-sprite PNG — picture, alpha mask, collision mask — and `img/sprites/*.png`
-is the picture column rebuilt as real transparent art. Regenerate both from
-the Tyro folder:
+requires. **The sprites:** the original sheets pack their masks into extra
+columns beside the picture — picture, alpha mask, collision mask for the cars
+and obstacles; picture, alpha mask for the explosion, semaphore and minimap
+markers — and `img/sprites/*.png` is the picture rebuilt as real transparent
+art. Regenerate both from the Tyro folder:
 
 ```
 bin\tyro.exe games\roadfighter\make_assets.lua --exit:3
-bin\tyro.exe games\roadfighter\make_sprites.lua --exit:3
+bin\tyro.exe games\roadfighter\make_sprites.lua --exit:5
 ```
 
 Both are deterministic — rerunning them on unchanged input reproduces their
@@ -193,19 +194,26 @@ They are also strict on purpose: a malformed `.mg2` stops the bake, and a
 sheet that will not load is reported, rather than producing a level or sprite
 that is subtly wrong. No Python is involved; both run inside Tyro, in Lua.
 
-`make_sprites.lua` mirrors what the SDL original does when it loads a tile
-(`surface_mask_from_bitmap`, `auxiliar.py:297`): the alpha of each pixel is
-the greyscale of the mask column beside it. It keeps the frame grid — a frame
-stays at the same `(sx, sy)` — so every tile rectangle in the game and the
-baked maps works unchanged. The original packed sheets stay in `img/`: the
-game still reads their third column for collision (`M.MASK_SHEETS` in
-`rf_objects.tyro`), while drawing uses the transparent copy (`M.SHEETS`).
+`make_sprites.lua` deliberately does *not* use the soft alpha column: that
+column carries a painted drop shadow (the car, the rock and the fuel can all
+have one). Where a sheet has a collision column — the hard silhouette beside
+the picture — the tool takes that as the alpha, so the sprite comes out clean.
+The semaphore has no collision column, so its alpha is thresholded at 128
+instead (the same cut `rf_collide` uses to call a mask pixel solid), which
+removes the 3 px shadow band down its right side. The explosion and the
+minimap markers keep their soft alpha because it is the art, not a shadow.
+
+The frame grid is unchanged — a frame stays at the same `(sx, sy)` — so
+every tile rectangle in the game and the baked maps works. The original
+packed sheets stay in `img/`: the game reads their collision column for
+collision (`M.MASK_SHEETS` in `rf_objects.tyro`), while drawing uses the
+transparent copy (`M.SHEETS`).
 
 The rest are copied verbatim from the original and need no tooling:
 
 | What | Where | Notes |
 |------|-------|-------|
-| Packed sprite sheets | `img/*.png` | original three-column layout; kept for collision masks |
+| Packed sprite sheets | `img/*.png` | original packed layout (two or three columns); kept for collision masks |
 | Transparent sprites | `img/sprites/*.png` | generated from the packed sheets; what gets drawn |
 | Level maps | `maps/*.mg2` | Mappy format, one per level; the `.lua` beside it is the bake |
 | Sound and music | `sound/*.ogg`, `*.wav` | `SOUND_FILES` / `MUSIC_FILES` in `roadfighter.tyro` name them |
