@@ -404,8 +404,10 @@ type
     function Play_func(L: Plua_State): integer; cdecl;
     //sound.noise("waveformname" [, freq[, ms]])
     function Noise_func(L: Plua_State): integer; cdecl;
-    //sound.loopPlay()/pitch()/volume()/stop()
+    //sound.loopPlay()/loopFile()/loopPitch()/loopVolume()/loopStop()
     function LoopPlay_func(L: Plua_State): integer; cdecl;
+    //sound.loopFile("file.ogg" [, volume])
+    function LoopFile_func(L: Plua_State): integer; cdecl;
     function LoopPitch_func(L: Plua_State): integer; cdecl;
     function LoopVolume_func(L: Plua_State): integer; cdecl;
     function LoopStop_func(L: Plua_State): integer; cdecl;
@@ -2147,6 +2149,27 @@ begin
   begin
     L.PushBoolean(SoundMuted);
     Result := 1;
+  end
+  else if field = 'looping' then
+    //sound.looping - is a loop voice alive right now? Read-only diagnostic.
+  begin
+    L.PushBoolean(GetLoopActive);
+    Result := 1;
+  end
+  else if field = 'looplength' then
+    //sound.looplength - one pass of the loop source, in seconds. A generated
+    //waveform has no length and answers 0; a file loop answers its duration.
+  begin
+    L.PushNumber(GetLoopLength);
+    Result := 1;
+  end
+  else if field = 'looprate' then
+    //sound.looprate - how fast the loop source is being read: a file loop's
+    //speed multiplier (1 = the file's own rate), or a waveform's pitch
+    //relative to the frequency it started at. 0 when nothing loops.
+  begin
+    L.PushNumber(GetLoopRate);
+    Result := 1;
   end;
 end;
 
@@ -2713,9 +2736,11 @@ begin
   //  sound.play("file.wav" [, volume])   one-shot SFX from an audio file
   //  sound.loopPlay(freq [, volume])
   //  sound.loopPlay(wave, freq [, volume])
-  //  sound.pitch(freq)         retune the running loop
-  //  sound.volume(0..1)
-  //  sound.stop()
+  //  sound.loopFile("file.ogg" [, volume])   loop a decoded file, gaplessly
+  //  sound.loopPitch(freq | rate)  retune the running loop (rate for a file)
+  //  sound.loopVolume(0..1)
+  //  sound.loopStop()
+  //  sound.looping / looplength / looprate   read-only diagnostics
   Lua.State.Register('sound', 'load', Sound, Sound.Load_func);
   Lua.State.Register('sound', 'unload', Sound, Sound.Unload_func);
   Lua.State.Register('sound', 'beep', Sound, Sound.Beep_func);
@@ -2723,6 +2748,7 @@ begin
   Lua.State.Register('sound', 'noise', Sound, Sound.Noise_func);
   Lua.State.Register('sound', 'generate', Sound, Sound.Generate_func);
   Lua.State.Register('sound', 'loopPlay', Sound, Sound.LoopPlay_func);
+  Lua.State.Register('sound', 'loopFile', Sound, Sound.LoopFile_func);
   Lua.State.Register('sound', 'loopPitch', Sound, Sound.LoopPitch_func);
   Lua.State.Register('sound', 'loopVolume', Sound, Sound.LoopVolume_func);
   Lua.State.Register('sound', 'loopStop', Sound, Sound.LoopStop_func);
@@ -5369,6 +5395,28 @@ begin
       Volume := L.ToNumber(2);
   end;
   FScript.AddQueueObject(TStartLoopSoundObject.Create(WaveName, Freq, Volume));
+  Result := 0;
+end;
+
+function TLuaSound.LoopFile_func(L: Plua_State): integer; cdecl;
+var
+  aFile: string;
+  Volume: Single;
+begin
+  // sound.loopFile(file [, volume])
+  //Resolve like sound.play/sound.load so a path relative to the script works
+  //whatever the process cwd is; the engine then loops the decoded samples.
+  if L.ArgsCount < 1 then
+  begin
+    L.PushNil;
+    L.PushString('sound.loopFile: needs a file name');
+    Exit(2);
+  end;
+  aFile := Res.GuessFileName(L.ToString(1), Res.WorkPath);
+  Volume := 1;
+  if L.ArgsCount >= 2 then
+    Volume := L.ToNumber(2);
+  FScript.AddQueueObject(TStartLoopFileObject.Create(aFile, Volume));
   Result := 0;
 end;
 

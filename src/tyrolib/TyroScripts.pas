@@ -726,6 +726,17 @@ type
      procedure DoExecute; override;
    end;
 
+   { TStartLoopFileObject }
+
+   { sound.loopFile("file.ogg" [, volume]) - loop a decoded audio file. }
+   TStartLoopFileObject = class(TQueueObject)
+   public
+     FileName: string;
+     Volume: Single;
+     constructor Create(const AFileName: string; AVolume: Single);
+     procedure DoExecute; override;
+   end;
+
    { TStopLoopSoundObject }
 
    TStopLoopSoundObject = class(TQueueObject)
@@ -1431,6 +1442,20 @@ end;
 procedure TStartLoopSoundObject.DoExecute;
 begin
   StartLoop(WaveName, Frequency, Volume);
+end;
+
+{ TStartLoopFileObject }
+
+constructor TStartLoopFileObject.Create(const AFileName: string; AVolume: Single);
+begin
+  inherited Create;
+  FileName := AFileName;
+  Volume := AVolume;
+end;
+
+procedure TStartLoopFileObject.DoExecute;
+begin
+  StartLoopFile(FileName, Volume);
 end;
 
 { TStopLoopSoundObject }

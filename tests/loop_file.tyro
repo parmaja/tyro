@@ -1,0 +1,110 @@
+--======================================================================
+--  loop_file.tyro - sound.loopFile(file [, volume])
+--
+--  Run:  bin\tyro.exe tests\loop_file.tyro --exit:5
+--
+--  The gap: sound.loopPlay only takes a synthesised waveform name, so there
+--  was no way to loop a recorded sound without a gap. The Road Fighter port
+--  needs exactly that for its engine sample (sound/car_running.ogg), so the
+--  engine's loop voice now also accepts a decoded file: it resamples the
+--  buffer with the same cursor as a waveform, which makes the wrap seamless.
+--
+--  This checks the API contract and the diagnostics:
+--    1. a waveform loop still starts and reports no length
+--    2. loopFile starts a loop whose length is the file's
+--    3. loopPitch retunes it without stopping it, and sound.looprate reports
+--       the rate actually in force (both above and below 1)
+--    4. it is still playing after longer than the file lasts (it loops)
+--    5. loopStop stops it, and the rate diagnostics go back to 0
+--
+--  It cannot assert "audible" headlessly; the decoded length and the
+--  still-alive-after-one-pass checks are what separate a file loop from a
+--  one-shot or from a generated tone.
+--======================================================================
+
+local out = openfile("loop_file_out.txt", "w")
+if not out then
+  println("loop_file.tyro: could not open loop_file_out.txt")
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- A short WAV so the test needs no shipped asset. sound.generate writes
+-- 16-bit mono PCM; loopFile decodes it like any other file.
+check(sound.generate("loop_file_probe.wav", 440, 300, "sine", 0.5),
+  "generated a probe WAV")
+
+local frame = 0
+local file_length = 0
+
+function update(dt)
+  frame = frame + 1
+
+  if frame == 3 then
+    -- The generated waveform path is unchanged, and has no length.
+    sound.loopPlay("Engine", 60, 0.1)
+    check(true, "loopPlay(wave, freq) accepted")
+  elseif frame == 8 then
+    check(sound.looping == true, "waveform loop is playing")
+    check(sound.looplength == 0, "waveform loop has no length")
+    check(math.abs(sound.looprate - 1) < 0.001,
+      "a fresh waveform loop is at its own rate")
+    sound.loopStop()
+  elseif frame == 14 then
+    check(sound.looping == false, "waveform loop stopped")
+
+  elseif frame == 16 then
+    sound.loopFile("loop_file_probe.wav", 0.2)
+    check(true, "loopFile(file, volume) accepted")
+  elseif frame == 24 then
+    check(sound.looping == true, "file loop is playing")
+    file_length = sound.looplength
+    check(file_length > 0.2 and file_length < 1.0,
+      string.format("file loop length is the file's (%.3f s)", file_length))
+    check(math.abs(sound.looprate - 1) < 0.001,
+      "a fresh file loop reads at the file's own rate")
+    sound.loopPitch(1.5)
+    check(true, "loopPitch(rate) accepted for a file loop")
+  elseif frame == 30 then
+    check(sound.looping == true, "file loop survives loopPitch")
+    check(math.abs(sound.looprate - 1.5) < 0.001,
+      "loopPitch(1.5) is applied")
+
+    -- Below the file's own rate must also be applied: the engine sample in
+    -- Road Fighter sweeps from -1 semitone (0.8409) up to +1 (1.2599), and
+    -- the old < 1 Hz clamp used to pin those at 1.
+    sound.loopPitch(0.8408964)
+  elseif frame == 36 then
+    check(math.abs(sound.looprate - 0.8408964) < 0.001,
+      "loopPitch below 1 is applied, not clamped")
+    sound.loopPitch(1)
+
+  elseif frame == 80 then
+    -- The probe WAV is 0.3 s, so by now a one-shot would have ended long ago.
+    check(sound.looping == true, "file loop keeps playing past one pass")
+    sound.loopStop()
+  elseif frame == 90 then
+    check(sound.looping == false, "file loop stopped")
+    check(sound.looprate == 0, "no rate once the loop is gone")
+
+  elseif frame == 92 then
+    out:write("failures=" .. failures .. "\n")
+    out:close()
+    exit(failures > 0 and 1 or 0)
+  end
+end
+
+function draw()
+end

@@ -27,9 +27,12 @@ bin\tyro.exe tests\roadmap02_p0_banner_test.tyro --exit:2 --screenshot:1
 A `PASS`/`FAIL` line is printed per case, and the script itself exits 1 if any
 case failed.
 
-Four of the cases cover the engine features added for the Road Fighter port:
-`clip.tyro` (`canvas.clip`), `sheet_image.tyro` (`sheet.image` +
-`images.savesprite`), `music_loop.tyro` (`music.play(file, loop)`) and
+Several of the cases cover the engine features added for the Road Fighter port:
+`clip.tyro` (`canvas.clip`), `origin.tyro` (`canvas.origin`),
+`sheet_image.tyro` (`sheet.image` + `images.savesprite`),
+`music_loop.tyro` (`music.play(file, loop)`),
+`loop_file.tyro` (`sound.loopFile`, a gapless file loop, with the
+`sound.looping`/`looplength`/`looprate` diagnostics) and
 `canvas_alpha.tyro` (translucent canvas drawing composites correctly). Each
 writes a golden with a `failures=0` line, and `clip`, `sheet_image` and
 `canvas_alpha` also leave a PNG behind for the pixel-level checks in

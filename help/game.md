@@ -95,8 +95,9 @@ a clean window. `game.difficulty(1..10)` stores `game.level` and nudges
 
 `sound.muted = true` (a MUTE key, an options menu) and every following play
 request goes quiet: `music.mml`, `music.play`, `music.sound`, `music.beep`,
-`sound.play`, `sound.noise` and `sound.loopPlay` all drop while it is on -
-music uses the switch exactly like sound does. `music.muted` reads and writes
+`sound.play`, `sound.noise`, `sound.loopPlay` and `sound.loopFile` all drop
+while it is on - music uses the switch exactly like sound does. `music.muted`
+reads and writes
 the same one flag, so either name works from either menu.
 
 The switch gates the *start* of playback: a sound that is already playing

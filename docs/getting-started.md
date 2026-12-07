@@ -217,6 +217,18 @@ it while it plays. Available `wave` names include `Sin`, `Square`, `Saw`, `Tri`,
 `Organ`, `FM`, `Noise`, `Pink`, `Engine`, the game effects `Fire`, `Boing`,
 `Siren` and `Bubble`, and the drum waveforms `Kick`, `Snare` and `HiHat`.
 
+To loop a **recorded** sound instead of a synthesised one, use
+`sound.loopFile("file.ogg" [, volume])` (anything raylib can decode: `.wav`,
+`.ogg`, `.mp3`, `.flac`). It is the same voice, fed by the decoded file, so the
+loop is gapless: the last sample interpolates straight back into the first.
+`sound.loopStop()` and `sound.loopVolume` behave as they do for a waveform, but
+`sound.loopPitch` takes a **speed multiplier** for a file - `1` is the file at
+its own rate, `1.26` is a fifth up and 26% faster. `sound.looping` tells you
+whether a loop voice is alive, `sound.looplength` is one pass in seconds (0
+for a generated waveform) and `sound.looprate` is the rate in force (a file's
+multiplier, or a waveform's pitch relative to the frequency it started at);
+all three are read-only diagnostics.
+
 For a one-shot sound effect from an audio file, `sound.play("file.wav" [, volume])`
 plays the file (raylib `LoadSound`, `.wav`) once. The file is resolved like every
 other script asset (next to the script, the workspace, the app folder); a missing
