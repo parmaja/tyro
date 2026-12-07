@@ -975,8 +975,9 @@ local function step_car(G, car, keys)
   -- Engine audio, as a value the game layer acts on
   -- (player_car_object.py:334-357). The original resamples its engine sample
   -- by a factor that runs from -1 semitone to +1 semitone across the speed
-  -- range; Tyro synthesises an Engine waveform instead, so the same factor is
-  -- applied to a base frequency of the original's sample (~50 Hz).
+  -- range. The port loops that same sample (sound/car_running.ogg) and
+  -- retunes it by the same factor, so engine_pitch is a speed multiplier:
+  -- 1.0 is the sample at its own rate.
   --
   -- The original only touches the pitch every 8th frame, so this only moves
   -- on those ticks; the game compares it with what is already playing.
@@ -989,8 +990,7 @@ local function step_car(G, car, keys)
     if ratio < 0 then ratio = 0 end
     if ratio > 1 then ratio = 1 end
     if (car.sound_timmer & 0x07) == 0 then
-      local factor = C.ENGINE_PITCH_MIN + (C.ENGINE_PITCH_MAX - C.ENGINE_PITCH_MIN) * ratio
-      car.engine_pitch = C.ENGINE_BASE_HZ * factor
+      car.engine_pitch = C.ENGINE_PITCH_MIN + (C.ENGINE_PITCH_MAX - C.ENGINE_PITCH_MIN) * ratio
     end
   end
   car.engine_on = want_engine

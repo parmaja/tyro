@@ -803,10 +803,10 @@ end
 -- ---- Engine audio ----------------------------------------------------
 -- The original resamples its engine sample as the car speeds up
 -- (player_car_object.py:334-357, sound.py:EngineSoundPlayer.update_pitch).
--- Tyro synthesises an "Engine" waveform instead of resampling a file, so
--- the same two-semitone sweep is applied to a frequency, and the loop is
--- started once and retuned in place - a gapless drone rather than a
--- retrigger every frame.
+-- Tyro's loop voice decodes sound/car_running.ogg and plays it through its
+-- own resampler (sound.loopFile/sound.loopPitch), so the original sample is
+-- what you hear - started once, then retuned in place, a gapless drone
+-- rather than a retrigger every frame.
 --
 -- rf_states does the arithmetic (car.engine_pitch / car.engine_on); this
 -- only talks to the audio device, so the simulation stays headless.
@@ -825,14 +825,15 @@ local function update_engine_audio()
   end
 
   if car.engine_on then
-    local f = car.engine_pitch or C.ENGINE_BASE_HZ
+    local f = car.engine_pitch or 1.0
     if not engine_on then
       engine_on = true
       engine_pitch = f
-      sound.loopPlay("Engine", f, ENGINE_VOLUME)
-    elseif math.abs(f - engine_pitch) >= 0.5 then
-      -- only retune when the pitch has actually moved, so the mixer is not
-      -- nudged on every render frame
+      sound.loopFile(C.ENGINE_SOUND, ENGINE_VOLUME)
+      sound.loopPitch(f)
+    elseif math.abs(f - engine_pitch) >= 0.005 then
+      -- only retune when the pitch has actually moved (a hundredth of a
+      -- rate is a couple of cents), so the mixer is not nudged every frame
       engine_pitch = f
       sound.loopPitch(f)
     end

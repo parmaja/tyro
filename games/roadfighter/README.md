@@ -95,6 +95,19 @@ and draw columns, and compare against the control before blaming the game.
 `queue.drainms` / `queue.frames` look like they would give the engine's true
 render cost, but both are compiled out in Release and always read 0.
 
+## Audio
+
+Sound effects are data: `rf_states` appends names to `G.sound_events`, and
+`roadfighter.tyro` drains them into `sound.play` through `SOUND_FILES`; the
+music works the same way through `G.music` / `G.music_volume` and `MUSIC_FILES`.
+Nothing in the simulation touches the audio device, so probes run silent.
+
+The engine drone is the original's own sample, not a synthesised tone:
+`sound/car_running.ogg` is looped gaplessly by the engine's `sound.loopFile` /
+`sound.loopPitch` voice, and `car.engine_pitch` (set in `rf_states`) is the
+Python's resample factor — 1.0 at the sample's own rate, ±1 semitone across the
+speed range.
+
 ## Files
 
 | File | What is in it |

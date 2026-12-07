@@ -154,12 +154,13 @@ M.START_DELAY_TICKS  = 8      -- DEFAULT_START_DELAY + 8: the car's own delay
 -- The original resamples its engine sample by a factor between -1 semitone
 -- and +1 semitone as the car accelerates (sound.py:EngineSoundPlayer.
 -- update_pitch), so the pitch climbs by exactly two semitones across the
--- speed range. Tyro has no sample-resampler: sound.loopPlay/sound.loopPitch
--- synthesise an "Engine" waveform at a frequency instead, so the same two
--- semitones are applied to the fundamental of the original's sample.
+-- speed range. The port does the same to the original's sample:
+-- sound.loopFile plays sound/car_running.ogg gaplessly and sound.loopPitch
+-- takes a speed multiplier for it, so these factors ARE the pitch - 1.0 is
+-- the sample at its own rate (0.8408964 = one semitone down).
 M.ENGINE_PITCH_MIN = 0.8408964   -- 2^(-1/12), one semitone down
 M.ENGINE_PITCH_MAX = 1.259921    -- 2^(+1/12), one semitone up
-M.ENGINE_BASE_HZ   = 50          -- fundamental of sound/car_running.wav
+M.ENGINE_SOUND     = "sound/car_running.ogg"
 
 -- ---- Helpers ---------------------------------------------------------
 

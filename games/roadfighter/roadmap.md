@@ -412,6 +412,14 @@ streams, so a looping stream must not be reclaimed — verify that a
 Alternative (more invasive, do not do first): add `sound.loopFile(file)` backed
 by a real streaming voice. Only worth it if per-track volume control is needed.
 
+**Done later, for the engine sound:** `sound.loopFile(file [, volume])` now
+exists (the engine's loop voice decodes the file into mono floats and resamples
+them with the same cursor as a waveform loop), so `sound/car_running.ogg` is the
+actual engine sample rather than a synthesised `"Engine"` drone. For a file loop
+`sound.loopPitch(rate)` is a speed multiplier - 1.0 is the file's own rate - so
+`car.engine_pitch` is now the Python's resample factor itself. `music.play`'s
+loop flag (the fix above) is still what the themes use.
+
 ### E9 — `require` cannot see past the script's own folder — **found in Phase 1**
 
 Not foreseen when the roadmap was written; it surfaced the first time the
