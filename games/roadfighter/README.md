@@ -21,6 +21,8 @@ Optional words after the script name:
 | `level <n>` | Start at level 1..6, like the original's `--start-level` |
 | `state <name>` | Start in `presentation`, `konami`, `menu`, `interlevel`, `playing` or `gameover` — skips the cards, which is how a screenshot run reaches a state |
 | `players <n>` | Start a 1- or 2-player match — reaches the split screen without the menu |
+| `perf` | Measure the frame budget for 600 frames, print it, and exit (see below) |
+| `fps <n>` | Raise the render target — `perf` with `fps 120` shows the headroom past 60 |
 
 ```
 bin\tyro.exe games\roadfighter\roadfighter.tyro state menu --exit:5 --screenshot:4
@@ -59,6 +61,40 @@ So the port runs two clocks:
 slices; `draw()` paints whatever the last tick produced. A "tick" in this code
 always means a simulation tick, never a drawn frame.
 
+The two rates are independent, which is the point: `probe_simrate` steps the
+accumulator at 30, 60, 120, 144 and 240 Hz and gets **370 ticks per 10 s
+every time** (37.037 Hz), and a one-second stall yields 374 rather than 407
+because the catch-up is capped instead of replaying the backlog late.
+
+The render budget is measured, not estimated. `perf` on the command line
+reports it for two players on level 1:
+
+```
+bin\tyro.exe games\roadfighter\roadfighter.tyro state playing level 1 players 2 perf
+```
+
+| | mean | worst |
+|---|---|---|
+| Lua simulation | 0.12 ms | 2.8 ms |
+| Lua draw (queueing only) | 0.16 ms | 0.9 ms |
+| frame interval `dt` | 16.67 ms on a quiet machine | 18–21 ms |
+
+The stable number is the work: the game spends roughly **0.3 ms of a
+16.67 ms budget**, so it is not what limits the frame rate. On an idle
+machine the loop holds 60.0 fps with p95 at exactly 16.67 ms; two players
+cost the same as one (0.153 vs 0.116 ms of draw), because the split screen is
+two viewports through `canvas.origin`, not twice the work. Pushing the target
+to 120 Hz still sustains 109–113 fps, which is the real headroom.
+
+The frame interval is the one number that moves, and it moves with the host.
+A control script that draws a single rectangle shows the same bimodal
+distribution — p95 16.67 ms on some runs, 40–70 ms on others — and the game
+sits inside that envelope. Interleaved trials make it plain: game 60.0 fps
+then control 48.0; game 44.8 then control 59.4. So judge the port by the sim
+and draw columns, and compare against the control before blaming the game.
+`queue.drainms` / `queue.frames` look like they would give the engine's true
+render cost, but both are compiled out in Release and always read 0.
+
 ## Files
 
 | File | What is in it |
@@ -96,7 +132,7 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 5 | two players: per-player fuel/score/input, split viewport | **done** |
 | 6 | HUD: scoreboard geometry, minimap, per-player score | **done** |
 | 7 | audio, music, level progression, persisted high score | **done** |
-| 8 | polish: 60 fps budget, README | |
+| 8 | polish: measured 60 fps budget, art regeneration | **done** |
 
 The level renderer is not a placeholder: all six maps are baked from the
 original art and drawn quad-for-quad, and each one is **pixel-exact** against an
@@ -131,5 +167,41 @@ blinking minicar per player plotted from `M.positions`
 (`temp/probe_minimap.tyro` checks the clamping and that both markers land
 inside the window).
 
-What is still a placeholder: the scoreboard font — the original ships its own
-16 px TTF and the built-in font is used instead.
+## Regenerating the art
+
+Nothing in `img/`, `maps/` or `sound/` is painted by Tyro: they are the
+original game's own files, converted where a conversion is needed. They are
+all committed, so a fresh checkout runs without regenerating anything. This
+section is for when one of them changes.
+
+**The maps are the only generated files.** `maps/levelN.mg2` is the original
+Mappy map, and `maps/levelN.lua` is the baked form `rf_map.tyro` requires.
+Rebake all six from the Tyro folder:
+
+```
+bin\tyro.exe games\roadfighter\make_assets.lua --exit:3
+```
+
+The bake is deterministic — rerunning it on unchanged `.mg2` input reproduces
+all six `.lua` files byte for byte, so a diff after a rebake means the input
+really changed. It is also strict on purpose: a malformed `.mg2` stops the
+bake rather than producing a level that is subtly wrong. No Python is
+involved; the conversion runs inside Tyro, in Lua.
+
+The rest are copied verbatim from the original and need no tooling:
+
+| What | Where | Notes |
+|------|-------|-------|
+| Sprites and tiles | `img/*.png` | cut at draw time with `sheet.image`, not baked into `.sprite` atlases |
+| Level maps | `maps/*.mg2` | Mappy format, one per level; the `.lua` beside it is the bake |
+| Sound and music | `sound/*.ogg`, `*.wav` | `SOUND_FILES` / `MUSIC_FILES` in `roadfighter.tyro` name them |
+
+Two things that are *not* assets but do live here: the scoreboard font comes
+from the engine's `bin/assets/terminus/ter-u14b.bdf` (Terminus-14, chosen
+because its 8 px advance matches the original's 16 px Comic Sans metrics),
+and `roadfighter.hi` is runtime state written by the game — it is gitignored
+and must not be committed.
+
+Everything here is GPLv2, because it is derived from the GPLv2 original. The
+Tyro engine stays MIT; the licence boundary is this directory.
+

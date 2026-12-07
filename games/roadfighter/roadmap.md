@@ -118,6 +118,13 @@ frame cap plus top-level calls. The real rules are:
 
 ### 2.2 Rendering cost (cap lifted, so the numbers are real headroom)
 
+**These are a synthetic estimate, not this game.** They were measured before
+the port existed, with a microbenchmark of 40 quads, 24 cars and a HUD — the
+right shape, but not the real thing. The measured figures for the finished
+game are in Phase 8 below; use those. This table is kept because it is what
+justified the architecture (render is not the bottleneck), and that
+conclusion held.
+
 | Scene | Result |
 |-------|--------|
 | 50 sprites | 885 fps |
@@ -913,13 +920,54 @@ wrong place.
 
 ### Phase 8 — Polish + optimisation (1 session)
 
-- [ ] Profile each phase; keep ≥60 fps render with 2 players (sim stays 37 Hz)
-- [ ] `README.md` with controls and how to regenerate art
+- [x] Profile each phase; keep ≥60 fps render with 2 players (sim stays 37 Hz)
+- [x] `README.md` with controls and how to regenerate art
 - **Accept:** 2-player, level 1–6, 60 fps render / 37 Hz sim, no leaks.
 
 Replay is **dropped** (decision #4). `rf_input.script` stays — it is what
 lets every probe drive the simulation with no window — but nothing records a
 run or plays one back.
+
+**The budget is measured now, and the roadmap's earlier number was wrong.**
+§2.2's "664 fps realistic frame" was a synthetic estimate made before the
+game existed — 40 quads, 24 cars and a HUD in a microbenchmark. It never
+measured this game, and `window.fps` cannot either: that is the target the
+engine was asked for, not what the machine achieved.
+
+`perf` on the command line measures the real thing. One `update()` call is
+one presented frame, so the mean of the `dt` the engine hands it *is* the
+achieved rate; `millis()` around the sim and the painter separates the game's
+cost from the engine's. Two players, level 1:
+
+| | mean | worst |
+|---|---|---|
+| Lua simulation | 0.12 ms | 2.8 ms |
+| Lua draw (queueing only) | 0.16 ms | 0.9 ms |
+| frame interval `dt` | 16.67 ms on a quiet machine | 18–21 ms |
+
+About **0.3 ms of a 16.67 ms budget**, so the game is not what limits the
+frame rate. On an idle machine the loop holds 60.0 fps with p95 at exactly
+16.67 ms; a 120 Hz target still sustains 109–113 fps. Two players cost what
+one does (0.153 vs 0.116 ms of draw): the split screen is two viewports
+through `canvas.origin`, not twice the work.
+
+**The frame tail is the host, not the port.** A control script drawing one
+black rectangle shows the same bimodal distribution — p95 16.67 ms on some
+runs, 40–70 ms on others, 238 ms once — and the game sits inside that
+envelope. Interleaved trials make it plain: game 60.0 fps, control 48.0;
+game 44.8, control 59.4. So "25% of frames over budget" was measuring the
+machine. Judge the port by the sim and draw columns, and run the control
+before blaming the game.
+
+Two dead ends worth not repeating. `queue.drainms` and `queue.frames` would
+give the engine's true render cost, but both are filled under
+`{$ifdef diagnose}` and read 0 in Release. And pushing the target to 1000 Hz
+starves the script thread — the splash never accumulates enough to boot — so
+120–240 is the useful range.
+
+The sim half is `probe_simrate`: 370 ticks per 10 s at 30, 60, 120, 144 and
+240 Hz alike, and 374 after a one-second stall because the catch-up is
+capped. That is the invariant the fixed-step design exists for.
 
 ---
 
