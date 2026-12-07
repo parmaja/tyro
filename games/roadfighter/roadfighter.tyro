@@ -44,6 +44,8 @@ local O = require("rf_objects")
 -- screenshot run reaches the menu or the race without playing through
 -- the cards first (and how each state gets verified on its own).
 local SEED, START_LEVEL, START_STATE, START_PLAYERS = 12345, nil, nil, nil
+local PERF = false
+local FPS_OVERRIDE = nil
 if args then
   for i = 2, #args do
     if args[i] == "seed" then
@@ -54,6 +56,12 @@ if args then
       START_STATE = args[i + 1]
     elseif args[i] == "players" then
       START_PLAYERS = tonumber(args[i + 1])
+    elseif args[i] == "perf" then
+      PERF = true
+    elseif args[i] == "fps" then
+      -- `fps <n>` raises the render target, which is the only way to see how
+      -- much headroom is left: at 60 Hz the engine's own pacing hides it.
+      FPS_OVERRIDE = tonumber(args[i + 1])
     end
   end
 end
@@ -63,7 +71,7 @@ end
 -- for. The render rate is set explicitly so the game looks the same
 -- whatever tyro.conf says.
 window.show(C.SCREEN_X, C.SCREEN_Y)
-window.fps = C.RENDER_HZ
+window.fps = FPS_OVERRIDE or C.RENDER_HZ
 world.title = C.APPLICATION_NAME
 world.backcolor = colors.black
 
@@ -947,6 +955,75 @@ local STEP = C.STEP
 local MAX_STEPS = 5
 local acc = 0
 
+-- ---- Performance measurement (`perf` on the command line) -------------
+-- window.fps is the *target* the engine was asked for, not what the machine
+-- managed, so it cannot answer "does this hold 60 fps".
+--
+-- The honest signals available to a Release build are:
+--
+--   dt            the real wall-clock interval between frames, from the
+--                 engine. One update() call is one presented frame, so the
+--                 mean of dt IS the achieved frame rate. It includes the
+--                 engine's pacing wait, which is why a perfect 60 Hz frame
+--                 reads as 16.67 ms and any jitter reads as "over budget".
+--   sim + draw    the Lua cost. draw() only *queues* canvas commands, so this
+--                 is the game's bookkeeping, not its rendering.
+--
+-- queue.drainms / queue.frames would give the engine's real render cost, but
+-- they are filled under {$ifdef diagnose} and are always 0 in Release, so the
+-- only way to attribute a slow frame here is to run a control script that
+-- draws one rectangle and compare.
+--
+-- Collect PERF_WARMUP frames first and discard them: the opening frames
+-- include shader/font/texture setup and would drag any average down.
+local PERF_WARMUP = 120
+local PERF_FRAMES = 600
+local perf = nil
+if PERF then
+  perf = { n = 0, warm = 0, ms = {}, sim = 0, draw = 0, simmax = 0, drawmax = 0 }
+end
+
+local function perf_record(dt, sim_ms, draw_ms)
+  if not perf then return end
+  perf.warm = perf.warm + 1
+  if perf.warm <= PERF_WARMUP then return end
+  local ms = dt * 1000
+  perf.n = perf.n + 1
+  perf.ms[perf.n] = ms
+  perf.sim = perf.sim + sim_ms
+  perf.draw = perf.draw + draw_ms
+  if sim_ms > perf.simmax then perf.simmax = sim_ms end
+  if draw_ms > perf.drawmax then perf.drawmax = draw_ms end
+  if perf.n < PERF_FRAMES then return end
+
+  local sorted = {}
+  for i = 1, perf.n do sorted[i] = perf.ms[i] end
+  table.sort(sorted)
+  local function pct(p)
+    local i = math.floor(#sorted * p + 0.5)
+    if i < 1 then i = 1 end
+    if i > #sorted then i = #sorted end
+    return sorted[i]
+  end
+  local total, over = 0, 0
+  for i = 1, perf.n do
+    total = total + sorted[i]
+    if sorted[i] > 16.67 then over = over + 1 end
+  end
+  local mean = total / perf.n
+
+  println(string.format(
+    "perf: %d frames  dt mean %.2f ms (%.1f fps)  p50 %.2f  p95 %.2f  p99 %.2f  worst %.2f",
+    perf.n, mean, 1000 / mean, pct(0.50), pct(0.95), pct(0.99), sorted[#sorted]))
+  println(string.format(
+    "perf: lua sim mean %.3f ms (worst %.3f)  lua draw mean %.3f ms (worst %.3f)",
+    perf.sim / perf.n, perf.simmax, perf.draw / perf.n, perf.drawmax))
+  println(string.format("perf: dt over 16.67 ms: %d of %d frames (%.1f%%)",
+    over, perf.n, over * 100 / perf.n))
+  perf = nil
+  exit()
+end
+
 function update(dt)
   -- the splash holds the game still until the boot card has been up a
   -- moment; the engine keeps drawing it, so this is a real pause
@@ -958,11 +1035,19 @@ function update(dt)
     return
   end
 
+  -- The previous frame's paint time is only known now, so the frame is
+  -- recorded here: dt is this frame's real interval, and the sim/draw times
+  -- are what the last frame actually spent.
+  if perf then
+    perf_record(dt, perf.pending_sim or 0, perf.pending_draw or 0)
+  end
+
   if keyboard.pressed(K.GLOBAL_QUIT) then
     save_high_score()
     exit()
   end
 
+  local t0 = perf and millis() or 0
   acc = acc + dt
   local steps = 0
   while acc >= STEP and steps < MAX_STEPS do
@@ -991,16 +1076,24 @@ function update(dt)
   update_engine_audio()
   drain_sounds()
   drain_music()
+
+  if perf then
+    perf.pending_sim = millis() - t0
+  end
 end
 
 function draw()
+  local t0 = perf and millis() or 0
   if not booted then
     splash_card("loading...")
-    return
+  else
+    local paint = DRAWERS[G.state]
+    if paint then
+      paint()
+    end
   end
-  local paint = DRAWERS[G.state]
-  if paint then
-    paint()
+  if perf then
+    perf.pending_draw = millis() - t0
   end
 end
 
