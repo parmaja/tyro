@@ -29,7 +29,7 @@ M.GLOBAL_QUIT   = "f12"
 -- The horn: the original honks on its global select key, held down for as
 -- long as it is pressed (game.py:643-653). The port keeps the same key but
 -- names it here so the binding is one obvious place to change.
-M.HORN_KEY = "enter"
+M.HORN_KEY = "h"
 
 -- ---- Key names, for the options screen -------------------------------
 -- The Python asks SDL for the key's name and upper-cases it, so the
