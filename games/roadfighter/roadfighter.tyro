@@ -818,13 +818,18 @@ end
 local ENGINE_VOLUME = 1.0
 local engine_on = false
 local engine_pitch = 0
+local engine_h = 0
 
 local function update_engine_audio()
   local car = G.car
   if not car or G.state ~= C.PLAYING_STATE then
     if engine_on then
       engine_on = false
-      sound.loopStop()
+      -- Stop this voice by its handle, so the horn (or any other loop) keeps
+      -- playing. loopStop() with no handle would address the first voice,
+      -- which is not necessarily the engine once loops come and go.
+      sound.loopStop(engine_h)
+      engine_h = 0
     end
     return
   end
@@ -834,17 +839,21 @@ local function update_engine_audio()
     if not engine_on then
       engine_on = true
       engine_pitch = f
-      sound.loopFile(C.ENGINE_SOUND, ENGINE_VOLUME)
-      sound.loopPitch(f)
+      -- Append the drone as its own loop voice and remember its handle, so
+      -- retune/stop below address the engine and not whichever voice happens
+      -- to be first.
+      engine_h = sound.loopAdd(C.ENGINE_SOUND, ENGINE_VOLUME)
+      sound.loopPitch(engine_h, f)
     elseif math.abs(f - engine_pitch) >= 0.005 then
       -- only retune when the pitch has actually moved (a hundredth of a
       -- rate is a couple of cents), so the mixer is not nudged every frame
       engine_pitch = f
-      sound.loopPitch(f)
+      sound.loopPitch(engine_h, f)
     end
   elseif engine_on then
     engine_on = false
-    sound.loopStop()
+    sound.loopStop(engine_h)
+    engine_h = 0
   end
 end
 
@@ -884,14 +893,15 @@ local SOUND_FILES = {
 -- ---- Horn audio ------------------------------------------------------
 -- The original honks on its global select key, held down for as long as it is
 -- pressed, on its own SDL channel (game.py:643-653). rf_states records the
--- held state as G.horn_on; this owns the device and runs the horn on the
--- engine's second loop channel, so the horn plays over the engine drone
--- instead of replacing it. Same data-driven split as the drone: the sim only
--- writes down what should be sounding, and a probe never reaches the device.
+-- held state as G.horn_on; this owns the device and runs the horn as its own
+-- loop voice, so the horn plays over the engine drone instead of replacing
+-- it. Same data-driven split as the drone: the sim only writes down what
+-- should be sounding, and a probe never reaches the device.
 --
 -- Declared after SOUND_FILES so the horn file is an upvalue, not a global.
 local HORN_VOLUME = 1.0
 local horn_on = false
+local horn_h = 0
 
 local function update_horn_audio()
   -- The horn only sounds while the car is being driven (the original gates it
@@ -900,10 +910,13 @@ local function update_horn_audio()
   local want = G.horn_on == true and G.state == C.PLAYING_STATE
   if want and not horn_on then
     horn_on = true
-    sound.loopFile2(SOUND_FILES.horn, HORN_VOLUME)
+    -- Append the horn as a new loop voice; loopAdd reports its handle so the
+    -- stop below addresses this voice and leaves the engine drone alone.
+    horn_h = sound.loopAdd(SOUND_FILES.horn, HORN_VOLUME)
   elseif not want and horn_on then
     horn_on = false
-    sound.loopStop2()
+    sound.loopStop(horn_h)
+    horn_h = 0
   end
 end
 

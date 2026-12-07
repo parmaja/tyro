@@ -229,14 +229,30 @@ for a generated waveform) and `sound.looprate` is the rate in force (a file's
 multiplier, or a waveform's pitch relative to the frequency it started at);
 all three are read-only diagnostics.
 
-The main loop voice is a single channel: `loopPlay`/`loopFile` replace whatever
-was playing. When a game needs a gapless drone *and* an effect at once - an
-engine sample under a held horn, a siren over a drone - the engine carries a
-**second, independent loop voice** with the same API: `sound.loopPlay2(...)`,
-`sound.loopFile2("file.ogg" [, volume])`, `sound.loopPitch2`, `sound.loopVolume2`
-and `sound.loopStop2`, plus the read-only `sound.looping2`, `sound.looplength2`
-and `sound.looprate2`. Starting or stopping the second channel never touches the
-first, so the two run side by side.
+Loops are kept in a **voice list**, so a game can run any number of them at once.
+`sound.loopPlay(...)` and `sound.loopFile(...)` add the main voice and return its
+stable integer handle. To add another independent voice without replacing an
+existing one, use `sound.loopAdd("file.ogg" [, volume])` or
+`sound.loopAddWave(wave, freq [, volume])`; each returns a new handle.
+
+Pass that handle to the per-voice forms:
+
+```lua
+local drone = sound.loopFile("engine.ogg", 1.0)
+local horn = sound.loopAdd("horn.ogg", 1.0)
+
+sound.loopPitch(horn, 1.1)
+sound.loopVolume(horn, 0.8)
+sound.loopStop(horn) -- the drone keeps playing
+```
+
+`sound.loopStop([handle])`, `sound.loopPitch([handle,] rate)` and
+`sound.loopVolume([handle,] volume)` address one voice when a handle is given.
+Without a handle they address the first voice, preserving the original single-
+loop behavior. `sound.loopStop()` marks a voice for fade-out; it leaves the
+list when the fade completes. `sound.loopcount` reports how many voices are
+alive, while `sound.looping`, `sound.looplength` and `sound.looprate` remain
+read-only diagnostics for the first voice.
 
 For a one-shot sound effect from an audio file, `sound.play("file.wav" [, volume])`
 plays the file (raylib `LoadSound`, `.wav`) once. The file is resolved like every

@@ -39,10 +39,11 @@ $cases = @(
     # loopPlay, fed by decoded samples instead of a generated waveform. Added
     # for the Road Fighter engine sample (sound/car_running.ogg).
     @{ Script='tests\loop_file.tyro'; Flag='--exit:5'; Code=0; Golden='loop_file_out.txt'; Pattern='failures=0' },
-    # The second loop channel: an independent voice that plays over the main one
-    # instead of replacing it (sound.loopFile2/loopPlay2/...), so a horn can run
-    # on top of the Road Fighter engine drone.
-    @{ Script='tests\loop_channel2.tyro'; Flag='--exit:6'; Code=0; Golden='loop_channel2_out.txt'; Pattern='failures=0' },
+    # The loop voice list: sound.loopAdd()/loopAddWave()/loopFile()/loopPlay()
+    # append independent voices and report a stable handle, and
+    # loopStop(handle)/loopPitch(handle, rate)/loopVolume(handle, vol) address
+    # one voice, so a horn can run on top of the Road Fighter engine drone.
+    @{ Script='tests\loop_list.tyro'; Flag='--exit:6'; Code=0; Golden='loop_list_out.txt'; Pattern='failures=0' },
     # Translucent canvas drawing composites correctly (the blend-mode fix).
     # The Lua half saves the PNG; temp\verify_canvas_alpha.py reads it back.
     @{ Script='tests\canvas_alpha.tyro'; Flag='--exit:5'; Code=0; Golden='canvas_alpha_out.txt'; Pattern='failures=0' },
@@ -67,8 +68,8 @@ Remove-Item 'tests\clip_out.txt', 'tests\clip_sheet.png',
   'tests\sheet_image_out.txt', 'tests\sheet_image_src.png',
   'tests\sheet_image_atlas.sprite', 'tests\music_loop_out.txt',
   'tests\music_loop_probe.wav', 'tests\loop_file_out.txt',
-  'tests\loop_file_probe.wav', 'tests\loop_channel2_out.txt',
-  'tests\loop_channel2_probe.wav', 'tests\canvas_alpha_out.txt',
+  'tests\loop_file_probe.wav', 'tests\loop_list_out.txt',
+  'tests\loop_list_probe.wav', 'tests\canvas_alpha_out.txt',
   'tests\canvas_alpha.png',
   'tests\modulepath_out.txt', 'tests\modulepath_absent_out.txt',
   'tests\images_pixels_out.txt' -ErrorAction SilentlyContinue

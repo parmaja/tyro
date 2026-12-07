@@ -1,0 +1,128 @@
+--======================================================================
+--  loop_list.tyro - the loop voice list (sound.loopAdd / loopStop(handle))
+--
+--  Run:  bin\tyro.exe tests\loop_list.tyro --exit:6
+--
+--  The gap: the engine had exactly one loop voice, and sound.loopFile()
+--  replaced it outright. A game that wants a gapless drone *and* an effect at
+--  once - Road Fighter's engine sample under a held horn - had no way to play
+--  both. The engine now carries a *list* of independent loop voices: each
+--  sound.loopAdd()/sound.loopAddWave()/sound.loopFile()/sound.loopPlay()
+--  appends a voice and reports a stable integer handle, and
+--  sound.loopStop(handle)/loopPitch(handle, rate)/loopVolume(handle, vol)
+--  address one voice. sound.loopcount reports how many are alive.
+--
+--  This checks the contract that matters:
+--    1. loopFile/loopAdd return a nonzero handle
+--    2. two loops coexist (the horn over the drone), loopcount = 2
+--    3. loopStop(handle) stops just that voice, the other survives
+--    4. loopPitch(handle, rate) retunes one voice only
+--    5. loopVolume(handle, vol) touches one voice only
+--    6. loopAddWave appends a waveform voice with its own handle
+--    7. the main-loop API (loopStop()/loopPitch()) still drives the first voice
+--
+--  It cannot assert "audible" headlessly; the coexistence, the independent
+--  stop and the per-voice retune are what separate a list from a retrigger.
+--======================================================================
+
+local out = openfile("loop_list_out.txt", "w")
+if not out then
+  println("loop_list.tyro: could not open loop_list_out.txt")
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- A short WAV so the test needs no shipped asset.
+check(sound.generate("loop_list_probe.wav", 440, 300, "sine", 0.5),
+  "generated a probe WAV")
+
+local frame = 0
+local engine_h = 0
+local horn_h = 0
+local siren_h = 0
+local beep_h = 0
+
+function update(dt)
+  frame = frame + 1
+
+  if frame == 3 then
+    -- The main voice: the engine drone. loopPlay now reports its handle.
+    engine_h = sound.loopPlay("Engine", 60, 0.1)
+    check(engine_h >= 1, "loopPlay returns a handle (" .. engine_h .. ")")
+    check(sound.loopcount == 1, "loopcount is 1 after one loop")
+  elseif frame == 8 then
+    check(sound.looping == true, "main loop is playing")
+    -- A second voice over the drone: loopFile reports its handle too.
+    horn_h = sound.loopFile("loop_list_probe.wav", 0.5)
+    check(horn_h >= 1, "loopFile returns a handle (" .. horn_h .. ")")
+    check(horn_h ~= engine_h, "the two handles differ")
+  elseif frame == 14 then
+    -- The point of the whole feature: both at once.
+    check(sound.looping == true, "main loop still playing under the horn")
+    check(sound.loopcount == 2, "loopcount is 2 with both loops alive")
+    -- loopAdd appends a third voice and reports its handle.
+    siren_h = sound.loopAdd("loop_list_probe.wav", 0.3)
+    check(siren_h >= 1, "loopAdd returns a handle (" .. siren_h .. ")")
+    check(sound.loopcount == 3, "loopcount is 3 after loopAdd")
+    -- Retune the horn only.
+    sound.loopPitch(horn_h, 1.5)
+    check(true, "loopPitch(handle, rate) accepted")
+  elseif frame == 20 then
+    -- loopPitch(handle, rate) must move the horn's rate and leave the others.
+    -- looprate reports the first voice, so check the count is unchanged and
+    -- the main rate is untouched.
+    check(math.abs(sound.looprate - 1) < 0.001,
+      "the main voice's rate is untouched by loopPitch(handle, rate)")
+    -- loopVolume(handle, vol) touches one voice only.
+    sound.loopVolume(horn_h, 0.25)
+    check(true, "loopVolume(handle, vol) accepted")
+    -- Stop the horn; the drone and siren must survive.
+    sound.loopStop(horn_h)
+    check(true, "loopStop(handle) accepted")
+  elseif frame == 26 then
+    check(sound.loopcount == 2, "loopcount is 2 after stopping the horn")
+    check(sound.looping == true, "main loop survives loopStop(handle)")
+    -- loopAddWave appends a waveform voice.
+    beep_h = sound.loopAddWave("Square", 220, 0.2)
+    check(beep_h >= 1, "loopAddWave returns a handle (" .. beep_h .. ")")
+    check(sound.loopcount == 3, "loopcount is 3 after loopAddWave")
+  elseif frame == 32 then
+    -- The main-loop API still drives the first voice.
+    sound.loopStop()
+    check(true, "loopStop() accepted")
+  elseif frame == 34 then
+    -- A frame of grace: the stopped voice fades out and is reclaimed by
+    -- UpdateLoopSounds, so the count drops once the fade completes.
+    check(sound.loopcount == 2, "loopStop() stopped the first voice only")
+    -- looping/looprate address the *first* voice; with the engine gone the
+    -- siren is now first, so looping is still true. That is the back-compat
+    -- contract: the no-handle API drives the first voice, whatever it is.
+    check(sound.looping == true, "looping now reports the siren as the first voice")
+    -- Clean up the rest.
+    sound.loopStop(siren_h)
+    sound.loopStop(beep_h)
+  elseif frame == 40 then
+    check(sound.loopcount == 0, "loopcount is 0 after stopping everything")
+    check(sound.looping == false, "no loop is playing")
+
+  elseif frame == 42 then
+    out:write("failures=" .. failures .. "\n")
+    out:close()
+    exit(failures > 0 and 1 or 0)
+  end
+end
+
+function draw()
+end

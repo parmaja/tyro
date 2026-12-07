@@ -112,11 +112,11 @@ as the original does, to stay audible over the music and effects.
 The horn is the original's `sound/horn.ogg`, held down on the select key for as
 long as it is pressed (game.py:643-653). `rf_states` records the held state as
 `G.horn_on` (through `rf_input`'s `horn` script field, so a probe can honk
-headlessly), and `roadfighter.tyro` runs it on the engine's **second loop
-voice** — `sound.loopFile2` / `sound.loopStop2` — so the horn plays over the
-engine drone instead of replacing it. The menu blips `sound/menu_move.wav`
-whenever the selected item actually changes, silent at the ends of the list,
-matching the original.
+headlessly), and `roadfighter.tyro` runs it as an independent loop voice —
+`sound.loopAdd` appends it to the engine's loop list, and `sound.loopStop(handle)`
+removes just that voice — so the horn plays over the engine drone instead of
+replacing it. The menu blips `sound/menu_move.wav` whenever the selected item
+actually changes, silent at the ends of the list, matching the original.
 
 ## Files
 
