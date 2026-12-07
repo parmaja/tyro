@@ -348,6 +348,23 @@ local function draw_tyre_marks(sx, sy, vp_w, vp_h)
   end
 end
 
+-- ---- Drop shadow ------------------------------------------------------
+-- The sprites carry no shadow of their own: make_sprites.lua takes the
+-- hard collision silhouette, not the soft alpha mask that had one baked
+-- in. So the port paints a shadow itself - the same tile in translucent
+-- black, two pixels right and down, then the tile on top. The tint
+-- multiplies the texture, so black keeps the silhouette and the alpha
+-- makes it a shadow rather than a solid copy.
+local SHADOW_DX, SHADOW_DY = 2, 2
+local SHADOW_COLOR = 0x6E000000   -- black, alpha 110 (packed RRGGBBAA)
+
+local function draw_tile(x, y, file, sx, sy, w, h)
+  canvas.color = SHADOW_COLOR
+  canvas.image(x + SHADOW_DX, y + SHADOW_DY, file, sx, sy, w, h)
+  canvas.color = colors.white
+  canvas.image(x, y, file, sx, sy, w, h)
+end
+
 local function draw_player_car(car, sx, sy, vp_w)
   if not car then
     return
@@ -378,9 +395,8 @@ local function draw_player_car(car, sx, sy, vp_w)
 
   -- Player 2 drives the other car (car2.png), which is the same 9-frame
   -- strip in a different sheet (game.py:288-292).
-  canvas.color = colors.white
   local sheet = car.slot == 2 and CAR2_IMAGE or CAR_IMAGE
-  canvas.image(x, y, sheet, 0, frame * CAR_H, CAR_W, CAR_H)
+  draw_tile(x, y, sheet, 0, frame * CAR_H, CAR_W, CAR_H)
 end
 
 -- ---- The scoreboard --------------------------------------------------
@@ -678,8 +694,7 @@ local function draw_object(o, sx, sy, vp_w, vp_h)
   if x + r.w < 0 or x > vp_w or y + r.h < 0 or y > vp_h then
     return
   end
-  canvas.color = colors.white
-  canvas.image(x, y, file, r.sx, r.sy, r.w, r.h)
+  draw_tile(x, y, file, r.sx, r.sy, r.w, r.h)
 end
 
 -- The world's objects, in list order - the original draws the whole list

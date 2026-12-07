@@ -203,11 +203,13 @@ instead (the same cut `rf_collide` uses to call a mask pixel solid), which
 removes the 3 px shadow band down its right side. The explosion and the
 minimap markers keep their soft alpha because it is the art, not a shadow.
 
-The frame grid is unchanged — a frame stays at the same `(sx, sy)` — so
-every tile rectangle in the game and the baked maps works. The original
-packed sheets stay in `img/`: the game reads their collision column for
-collision (`M.MASK_SHEETS` in `rf_objects.tyro`), while drawing uses the
-transparent copy (`M.SHEETS`).
+The in-game shadow is the port's own: `roadfighter.tyro` blits each sprite
+once in translucent black at +2,+2 and then the sprite on top. The frame grid
+is unchanged — a frame stays at the same `(sx, sy)` — so every tile rectangle
+in the game and the baked maps works. The original packed sheets stay in
+`img/`: the game reads their collision column for collision
+(`M.MASK_SHEETS` in `rf_objects.tyro`), while drawing uses the transparent
+copy (`M.SHEETS`).
 
 The rest are copied verbatim from the original and need no tooling:
 
