@@ -4,10 +4,9 @@
 --  Part of the Tyro port of Road Fighter (GPLv2 - see LICENSE in this
 --  folder). This is the game's brain: the Python original's
 --  RoadFighter.cycle() plus every *_cycle() in source/states/. It is kept
---  free of drawing so that
---    * a replay can step the game without painting anything, and
---    * a headless check can drive the whole state machine and assert the
---      transitions, which is what temp/probe_states.tyro does.
+--  free of drawing so that a headless check can step the game without
+--  painting anything, drive the whole state machine and assert the
+--  transitions, which is what temp/probe_states.tyro does.
 --
 --  A "tick" here is one 27 ms simulation step (REDRAWING_PERIOD), exactly
 --  the unit the Python game counts its timers in.
@@ -99,7 +98,7 @@ function M.new(seed, hi)
 
     -- Sounds the simulation asked for this tick, as names ("crash",
     -- "takefuel", ...). The game layer drains this and plays them; keeping
-    -- it as data is what lets a replay run headless.
+    -- it as data is what lets a probe run headless and silent.
     sound_events = {},
 
     -- Music, the same way: the simulation only writes down what should be
@@ -110,8 +109,8 @@ function M.new(seed, hi)
     music = nil,
     music_volume = 1.0,
 
-    -- a log of every state change, so a probe (and a replay) can assert
-    -- the exact sequence without reaching into the internals
+    -- a log of every state change, so a probe can assert the exact
+    -- sequence without reaching into the internals
     trail = { C.PRESENTATION_STATE },
 
     -- tyre marks: a ring buffer of line segments in map space, plus the
@@ -326,7 +325,7 @@ end
 --
 -- Player 2 drives car2.png, which is the same strip in the other sheet.
 -- This is idempotent: calling it again for a level already placed keeps the
--- cars where they are, so a replay can call it on every level change.
+-- cars where they are, so the game layer can call it on every level change.
 function M.place_players(G, L, n)
   n = n or G.players or 1
   G.players = n
@@ -964,7 +963,7 @@ local function step_car(G, car, keys)
   -- WAITING, and it runs *before* the fuel drain in the original
   -- (player_car_object.py:244-250): the drain is inside the same
   -- `state not in (4, 0)` guard as the collisions, so the two are one
-  -- block, and the order inside it matters for a replay.
+  -- block, and the order inside it is part of the tick-for-tick match.
   if car.state ~= C.CAR_STATE_EXPLODING and car.state ~= C.CAR_STATE_WAITING then
     step_car_collisions(G, car)
   end

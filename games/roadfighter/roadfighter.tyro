@@ -38,7 +38,7 @@ local M = require("rf_map")
 local O = require("rf_objects")
 
 -- ---- Command line ----------------------------------------------------
--- `seed <n>` pins the random stream (replays and probes); `level <n>`
+-- `seed <n>` pins the random stream (probes depend on it); `level <n>`
 -- jumps straight into that level, which is what the original's
 -- --start-level does; `state <name>` starts in that state, which is how a
 -- screenshot run reaches the menu or the race without playing through
@@ -204,8 +204,9 @@ end
 
 -- ---- Painting --------------------------------------------------------
 -- The state functions in rf_states.tyro are pure simulation; these paint
--- the current state. They are separate so a replay can step the game
--- without drawing, and so a stall never changes what the game did.
+-- the current state. They are separate so the game can be stepped without
+-- drawing (which is what every probe does), and so a stall never changes
+-- what the game did.
 
 local function fade_black(alpha)
   if alpha <= 0 then return end
@@ -829,8 +830,8 @@ local DRAWERS = {
 
 -- ---- Sound effects ---------------------------------------------------
 -- The simulation never calls the audio device: rf_states appends a name to
--- G.sound_events and this drains the list. That is what keeps a replay
--- headless and a probe silent.
+-- G.sound_events and this drains the list. That is what keeps a probe
+-- headless and silent.
 --
 -- The files are the original's (sound/*.ogg and *.wav), preloaded so the
 -- first play is not a decode. Names map to files here rather than in the
@@ -902,7 +903,7 @@ end
 -- The simulation says which track should be playing, not which to start, so
 -- this compares against what is actually running and only touches the
 -- device when they differ. That makes the whole thing idempotent: a state
--- that sets G.music every tick costs nothing, and a replay (which drives
+-- that sets G.music every tick costs nothing, and a probe (which drives
 -- the simulation with no window) simply never calls this.
 local music_now = nil
 

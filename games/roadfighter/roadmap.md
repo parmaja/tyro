@@ -41,7 +41,7 @@ near-complete remake of the 1984 Konami coin-op.
 | HUD | Scoreboard, speed bars, fuel gauge, minimap, per-player score | `roadfighter.py:279-353` |
 | States | presentation → konami → menu → playing → interlevel → gameover | `source/states/` |
 | Audio | 23 SFX + 3 music tracks (OGG/WAV) | `sound/` |
-| Extras | Replay record/playback, key redefinition, config save | `playing_state.py` |
+| Extras | Key redefinition, config save | `playing_state.py` |
 
 ### The map format (reverse-engineered and verified)
 
@@ -203,7 +203,7 @@ The accumulator must be **exact**: `dt` is a float from raylib, and the
 accumulator must subtract exactly `STEP` per tick, never rescale it. If a tick
 ever runs at a slightly different length than 27 ms, the 8.8 fixed-point
 physics and the `SEMAPHORE_TIME`/`CAR_INTERVAL` counters drift from the
-original — which the replay cross-check in §8.5 item 16 is designed to catch.
+original — which the scripted cross-check in §8.5 item 16 is designed to catch.
 
 Consequences, all of them good:
 
@@ -603,7 +603,7 @@ could not be verified without them:
 - [x] `games/roadfighter/roadfighter.tyro` with the state machine
       (`presentation → konami → menu → interlevel → playing → gameover`)
       — the machine itself lives in `rf_states.tyro`, free of drawing, so it
-      can be stepped headlessly and replayed
+      can be stepped headlessly
 - [x] Splash/loading screen: a painted boot card held for 0.6 s, then the
       presentation cards the original opens with (disclaimer → fade →
       retroremakes → fade → Konami logo → fade → menu)
@@ -690,11 +690,12 @@ holds.
       loop once and retunes it in place, so the drone is gapless. Checked
       against a Python recomputation on 23 ratios including both clamps:
       **0 mismatches** (`temp/probe_enginepitch_diff.py`).
-- [x] **One seeded `rng(seed)` instance threaded through the game** — required
-      by the replay decision (§9 #4). Never call the global `rand()`; otherwise
-      a replay cannot reproduce.
-- [x] Scripted input (`rf_input.script`) so a replay and a headless probe drive
-      the simulation through exactly the same code path as a live keyboard.
+- [x] **One seeded `rng(seed)` instance threaded through the game** — never call
+      the global `rand()`. This outlived the replay feature it was written for
+      (§9 #4): it is what makes the headless probes reproducible, and they are
+      the regression suite.
+- [x] Scripted input (`rf_input.script`) so a headless probe drives the
+      simulation through exactly the same code path as a live keyboard.
 - **Accept:** car accelerates, steers, brakes and runs dry ✅; all seven states,
       sprites, scoreboard, tyre marks and the speed-tied engine drone all
       render. Phase 3 is complete.
@@ -783,7 +784,7 @@ drawn from one set of coordinates. `canvas.origin(x, y)` / `canvas.origin()`
 Per-player input is `8e03939`: one edge snapshot per slot, the binding
 table carrying its slot as `__slot`, and `player_slot` / `keys_for` in
 `rf_states` routing each car its own keys. A scripted table may carry
-per-slot fields (`fire2`, `left2`) for replays and probes.
+per-slot fields (`fire2`, `left2`) for probes.
 
 The HUD is `e80e8a9`, and it turned up a geometry bug that had been there
 since the panel was first drawn. The panel is not at a fixed x: the
@@ -841,7 +842,7 @@ rows above it, so a wide score has the whole band to run into.
 **Audio is in.** The simulation never touches the audio device. It writes
 down what should be heard - `G.sound_events` for one-shots, `G.music` /
 `G.music_volume` for the track - and `roadfighter.tyro` drains both. That is
-what keeps a probe and a replay headless and silent, and it is why the
+what keeps a probe headless and silent, and it is why the
 music layer is idempotent: `drain_music()` compares the wanted track against
 what is actually playing and only touches the device when they differ, so a
 state may set `G.music` on every tick for free.
@@ -913,9 +914,12 @@ wrong place.
 ### Phase 8 — Polish + optimisation (1 session)
 
 - [ ] Profile each phase; keep ≥60 fps render with 2 players (sim stays 37 Hz)
-- [ ] Replay record/playback (per the decision in §9)
 - [ ] `README.md` with controls and how to regenerate art
 - **Accept:** 2-player, level 1–6, 60 fps render / 37 Hz sim, no leaks.
+
+Replay is **dropped** (decision #4). `rf_input.script` stays — it is what
+lets every probe drive the simulation with no window — but nothing records a
+run or plays one back.
 
 ---
 
@@ -1064,9 +1068,9 @@ sim from render.
 15. **Keep the probes.** `temp/probe_rf_*.tyro` are the evidence for the budget
     in §7; rerun them after any rendering change to catch regressions.
 16. **Verify the 37 Hz equivalence explicitly.** Once Phase 3 is playable,
-    record a replay in the Python game and one in the port, and compare the
-    distance travelled over 10 s of held accelerate. Any drift means the
-    accumulator in §2.5 is wrong.
+    drive the Python game and the port with the same scripted accelerate and
+    compare the distance travelled over 10 s. Any drift means the accumulator
+    in §2.5 is wrong.
 
 ---
 
@@ -1079,7 +1083,7 @@ All four open questions have been answered; the plan below reflects them.
 | 1 | Licensing | **Resolved** — game GPLv2, engine MIT (§5.3). Assets and `.mg2` maps are **converted**, not regenerated. |
 | 2 | Fidelity | **Pixel-faithful.** Convert the original PNGs into `.sprite` atlases; bake the `.mg2` maps to Lua tables. |
 | 3 | Scope | **Vertical slice first** — Phases 0–3 (engine fixes, splash, level 1 rendering, one drivable car), then widen. |
-| 4 | Replay | **Port it.** Seed + key-delta lines, replayed via `rng(seed)`; doubles as a deterministic regression test. |
+| 4 | Replay | **Dropped** — not wanted. The seeded RNG and scripted input stay, because the headless probes depend on them. |
 | 5 | Frame rate | **60 Hz render + 37 Hz fixed-step sim** via an accumulator (§2.5). Needs the `window.fps` override. |
 
 What each decision changes:
@@ -1089,9 +1093,11 @@ What each decision changes:
   that the earlier draft of §5 carried.
 - **#3 (vertical slice)** means Phase 3 is the first *playable* milestone. Do
   not start Phase 4 until a car drives convincingly up level 1.
-- **#4 (replay)** makes the RNG contract load-bearing: all randomness must come
-  from one `rng(seed)` instance threaded through the game, never from the global
-  `rand()`. Add that as a hard rule in Phase 3, not Phase 8.
+- **#4 (replay)** is dropped, but the RNG contract it argued for stays: all
+  randomness must come from one `rng(seed)` instance threaded through the game,
+  never from the global `rand()`. That is what makes the headless probes
+  reproducible, and they are the regression suite — so the rule outlives the
+  feature that motivated it.
 - **#5 (frame rate)** promotes the per-script `fps` override from "consider" to
   **required in Phase 0**, and fixes a bug in the original plan: the Python game
   is 37 Hz, so naively running its per-frame constants at 60 would be 1.6× too

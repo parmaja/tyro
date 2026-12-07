@@ -119,16 +119,15 @@ local function pad_down(button, axis, sign)
   return v < -STICK_DEADZONE
 end
 
--- ---- Scripted input (replays and probes) ------------------------------
--- A replay feeds the recorded keys back in; a probe drives the simulation
--- with no window open. Both need the same thing: the helpers below, but
--- answering from a table instead of the engine. M.script(t) installs that
--- table ({ left=, right=, up=, down=, fire= }) and M.script(nil) hands
+-- ---- Scripted input (probes) ------------------------------------------
+-- A probe drives the simulation with no window open, and needs the helpers
+-- below to answer from a table instead of the engine. M.script(t) installs
+-- that table ({ left=, right=, up=, down=, fire= }) and M.script(nil) hands
 -- control back to the keyboard and pad.
 --
 -- While a script is installed it is the *only* source of input: the
--- keyboard and pad are not consulted at all, so a replay cannot be nudged
--- by whatever keys the machine happens to have held down.
+-- keyboard and pad are not consulted at all, so a probe's run cannot be
+-- nudged by whatever keys the machine happens to have held down.
 local scripted = nil
 
 -- ---- The previous tick is what makes a press edge ---------------------
@@ -156,9 +155,9 @@ end
 
 -- Install the table the helpers read instead of the keyboard. Passing nil
 -- hands control back. The previous-tick snapshot is cleared only when
--- scripting is *switched on*, so a replay that calls this once at the start
--- gets clean edges, while a caller that swaps the table every tick (a probe
--- driving a scripted sequence) keeps its edge history.
+-- scripting is *switched on*, so a caller that installs one table and then
+-- leaves it alone gets clean edges, while a caller that swaps the table every
+-- tick (a probe driving a scripted sequence) keeps its edge history.
 function M.script(t)
   if t ~= nil and scripted == nil then
     prev = { {}, {} }
@@ -168,9 +167,9 @@ end
 
 local function down(slot, name, engine_key, pad_button, axis, sign)
   if scripted then
-    -- A two-player replay records both players' keys, so the script may
-    -- carry per-slot fields ("fire2"). A script that only has the plain
-    -- names drives both cars, which is what a one-player probe wants.
+    -- The script may carry per-slot fields ("fire2"), so a probe can drive
+    -- the two cars differently. A script that only has the plain names
+    -- drives both cars, which is what a one-player probe wants.
     local v = scripted[name .. (slot == 2 and "2" or "")]
     if v == nil then
       v = scripted[name]
@@ -182,7 +181,7 @@ end
 
 -- A press edge is "held now, not held on the previous tick". Live runs
 -- could use keyboard.pressed(), but routing both paths through the same
--- snapshot keeps a replay and a live run on identical code.
+-- snapshot keeps a scripted probe and a live run on identical code.
 local function pressed(slot, name, engine_key, pad_button, axis, sign)
   return down(slot, name, engine_key, pad_button, axis, sign)
     and not prev[slot][name]

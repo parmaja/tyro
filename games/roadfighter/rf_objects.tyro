@@ -288,8 +288,8 @@ end
 
 -- CParticleExplosion (particle_explosion_object.py:16-77): 32 particles
 -- in four fire colours, each with a random direction, speed and life.
--- `rand` is the game's single seeded rng, passed in so the burst replays
--- with the run that produced it.
+-- `rand` is the game's single seeded rng, passed in so the burst is
+-- reproducible from the run that produced it.
 local FIRE_COLORS = { "ffff00", "ffa500", "ff0000", "ff6400" }
 
 function M.new_particles(x, y, rand)
@@ -1042,7 +1042,7 @@ end
 -- per-player countdown ticks down whether or not a car is due.
 --
 -- The order of the rolls matters, because they all draw from the one
--- seeded rng: a replay depends on it.
+-- seeded rng: the probes diff against it tick for tick.
 function M.spawn_race_objects(world, traffic, players, level, game_mode)
   local interval = world.car_interval or C.CAR_INTERVAL
   local pattern = M.PATTERNS[level]

@@ -17,7 +17,7 @@ Optional words after the script name:
 
 | Word | Effect |
 |------|--------|
-| `seed <n>` | Pin the random stream. Same seed, same game — this is what makes a replay reproduce exactly |
+| `seed <n>` | Pin the random stream. Same seed, same game — this is what makes the headless probes reproduce exactly |
 | `level <n>` | Start at level 1..6, like the original's `--start-level` |
 | `state <name>` | Start in `presentation`, `konami`, `menu`, `interlevel`, `playing` or `gameover` — skips the cards, which is how a screenshot run reaches a state |
 | `players <n>` | Start a 1- or 2-player match — reaches the split screen without the menu |
@@ -65,8 +65,8 @@ always means a simulation tick, never a drawn frame.
 |------|---------------|
 | `roadfighter.tyro` | the window, the loop, the accumulator, and every `draw_*` painter |
 | `rf_const.tyro` | every number, copied name-for-name from the original's `source/constants.py` |
-| `rf_input.tyro` | key bindings, press edges, "any key", key names, and scripted input for replays |
-| `rf_states.tyro` | the state machine — **no drawing**, so it can be tested headlessly and replayed |
+| `rf_input.tyro` | key bindings, press edges, "any key", key names, and scripted input for probes |
+| `rf_states.tyro` | the state machine — **no drawing**, so it can be stepped and tested headlessly |
 | `rf_objects.tyro` | the world: object kinds, the five enemy behaviours, the spawner, pattern and chance tables |
 | `rf_collide.tyro` | per-pixel collision masks, read out of the tile sheets as run-lists |
 | `rf_map.tyro` | level loading, culling, and the per-layer draw through the canvas queue |
@@ -96,7 +96,7 @@ live here — see [`docs/files.md`](../../docs/files.md#modules-require).)
 | 5 | two players: per-player fuel/score/input, split viewport | **done** |
 | 6 | HUD: scoreboard geometry, minimap, per-player score | **done** |
 | 7 | audio, music, level progression, persisted high score | **done** |
-| 8 | polish: replay, 60 fps budget, README | |
+| 8 | polish: 60 fps budget, README | |
 
 The level renderer is not a placeholder: all six maps are baked from the
 original art and drawn quad-for-quad, and each one is **pixel-exact** against an
