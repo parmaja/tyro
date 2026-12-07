@@ -229,6 +229,15 @@ for a generated waveform) and `sound.looprate` is the rate in force (a file's
 multiplier, or a waveform's pitch relative to the frequency it started at);
 all three are read-only diagnostics.
 
+The main loop voice is a single channel: `loopPlay`/`loopFile` replace whatever
+was playing. When a game needs a gapless drone *and* an effect at once - an
+engine sample under a held horn, a siren over a drone - the engine carries a
+**second, independent loop voice** with the same API: `sound.loopPlay2(...)`,
+`sound.loopFile2("file.ogg" [, volume])`, `sound.loopPitch2`, `sound.loopVolume2`
+and `sound.loopStop2`, plus the read-only `sound.looping2`, `sound.looplength2`
+and `sound.looprate2`. Starting or stopping the second channel never touches the
+first, so the two run side by side.
+
 For a one-shot sound effect from an audio file, `sound.play("file.wav" [, volume])`
 plays the file (raylib `LoadSound`, `.wav`) once. The file is resolved like every
 other script asset (next to the script, the workspace, the app folder); a missing

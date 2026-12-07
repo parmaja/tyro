@@ -762,6 +762,45 @@ type
      procedure DoExecute; override;
    end;
 
+   { Second loop channel - the same five commands as above, but aimed at the
+     independent second voice so a horn can play over the engine drone. }
+
+   TStartLoop2SoundObject = class(TQueueObject)
+   public
+     WaveName: string;
+     Frequency: Single;
+     Volume: Single;
+     constructor Create(const AWaveName: string; AFrequency, AVolume: Single);
+     procedure DoExecute; override;
+   end;
+
+   TStartLoopFile2Object = class(TQueueObject)
+   public
+     FileName: string;
+     Volume: Single;
+     constructor Create(const AFileName: string; AVolume: Single);
+     procedure DoExecute; override;
+   end;
+
+   TStopLoop2SoundObject = class(TQueueObject)
+   public
+     procedure DoExecute; override;
+   end;
+
+   TSetLoopPitch2Object = class(TQueueObject)
+   public
+     Frequency: Single;
+     constructor Create(AFrequency: Single);
+     procedure DoExecute; override;
+   end;
+
+   TSetLoopVolume2Object = class(TQueueObject)
+   public
+     Volume: Single;
+     constructor Create(AVolume: Single);
+     procedure DoExecute; override;
+   end;
+
    { TLoadFontObject }
 
    //Bakes a reserved book entry (its shell was made by font.load on the
@@ -1489,6 +1528,60 @@ end;
 procedure TSetLoopVolumeObject.DoExecute;
 begin
   SetLoopVolume(Volume);
+end;
+
+{ Second loop channel queue objects }
+
+constructor TStartLoop2SoundObject.Create(const AWaveName: string; AFrequency, AVolume: Single);
+begin
+  inherited Create;
+  WaveName := AWaveName;
+  Frequency := AFrequency;
+  Volume := AVolume;
+end;
+
+procedure TStartLoop2SoundObject.DoExecute;
+begin
+  StartLoop2(WaveName, Frequency, Volume);
+end;
+
+constructor TStartLoopFile2Object.Create(const AFileName: string; AVolume: Single);
+begin
+  inherited Create;
+  FileName := AFileName;
+  Volume := AVolume;
+end;
+
+procedure TStartLoopFile2Object.DoExecute;
+begin
+  StartLoopFile2(FileName, Volume);
+end;
+
+procedure TStopLoop2SoundObject.DoExecute;
+begin
+  StopLoop2;
+end;
+
+constructor TSetLoopPitch2Object.Create(AFrequency: Single);
+begin
+  inherited Create;
+  Frequency := AFrequency;
+end;
+
+procedure TSetLoopPitch2Object.DoExecute;
+begin
+  SetLoopPitch2(Frequency);
+end;
+
+constructor TSetLoopVolume2Object.Create(AVolume: Single);
+begin
+  inherited Create;
+  Volume := AVolume;
+end;
+
+procedure TSetLoopVolume2Object.DoExecute;
+begin
+  SetLoopVolume2(Volume);
 end;
 
 { TDrawSetAlphaObject }

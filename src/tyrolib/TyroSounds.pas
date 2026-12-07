@@ -200,6 +200,7 @@ type
     //One mono output sample; ramps Gain toward TargetGain first.
     function NextSample: Single;
   end;
+  PLoopSignal = ^TLoopSignal;
 
   { TTyroLoopSound }
 
@@ -218,11 +219,17 @@ type
     FStopping: Boolean;
     FFinished: Boolean;
     FValid: Boolean;
+    //The signal this voice's callback renders from. One voice, one signal, so
+    //the main loop and the second loop channel never share a render cursor.
+    FSignal: PLoopSignal;
   public
     constructor Create(Proc: TWaveformProc; Frequency, Volume: Single);
     //Loop an audio file (anything raylib can decode: .wav, .ogg, .mp3, .flac).
     //The natural speed is Rate = 1, so sound.loopPitch(1.1) plays it 10% faster.
     constructor CreateFromFile(const AFileName: string; Volume: Single);
+    //As CreateFromFile, but on the second loop channel (sound.loopFile2), so it
+    //plays alongside the main voice instead of replacing it.
+    constructor CreateFromFile2(const AFileName: string; Volume: Single);
     destructor Destroy; override;
     procedure Update;
     procedure SetPitch(Frequency: Single);
@@ -305,6 +312,25 @@ function GetLoopActive: Boolean;
 function GetLoopLength: Single;
 function GetLoopRate: Single;
 
+//A second, independent loop voice. The loop voice above replaces itself on
+//every start, so a game that wants a gapless drone *and* an effect at once -
+//Road Fighter's engine sample under a held horn, for instance - starts the
+//effect here and the two keep playing side by side. Same API as the main
+//voice (loopPlay/loopFile/loopPitch/loopVolume/loopStop on the Lua side),
+//with its own channel so stopping one never touches the other.
+procedure StartLoop2(Proc: TWaveformProc; Frequency, Volume: Single); overload;
+procedure StartLoop2(WaveformName: string; Frequency, Volume: Single); overload;
+procedure StartLoopFile2(const AFileName: string; Volume: Single = 1.0);
+procedure StopLoop2;
+procedure SetLoopPitch2(Frequency: Single);
+procedure SetLoopVolume2(Volume: Single);
+procedure UpdateLoopSounds2;
+//Read-only diagnostics for the second channel, mirroring GetLoopActive and
+//friends. All 0/false when the channel is idle.
+function GetLoop2Active: Boolean;
+function GetLoop2Length: Single;
+function GetLoop2Rate: Single;
+
 function LFSRNoise_Waveform(Index, SampleRate: Integer; Frequency: Single): Single;
 function TrueLFSRNoise(Index, SampleRate: Integer; Frequency: Single): Single;
 function HashNoise(Index: Integer): Single;
@@ -364,6 +390,9 @@ var
   PlayingMelodies: TList = nil;
   PlayingWaveforms: TList = nil;
   LoopSound: TTyroLoopSound = nil;
+  //The second, independent loop voice (sound.loopFile2/sound.loopPlay2): a horn
+  //or siren that must play over the main drone instead of replacing it.
+  LoopSound2: TTyroLoopSound = nil;
   //The music.volume() multiplier, applied when a melody note is generated.
   MusicVolume: Single = 1.0;
 
@@ -1095,6 +1124,9 @@ begin
   //The looping voice is independent of the one-shot waveforms; it is kept
   //streaming here so sound.loopPlay() plays without gaps.
   UpdateLoopSounds;
+  //The second loop channel is updated alongside the main one, so a horn keeps
+  //playing over the engine drone and is reclaimed once it fades out.
+  UpdateLoopSounds2;
 end;
 
 procedure ShutdownWaveforms;
@@ -1102,6 +1134,7 @@ var
   I: Integer;
 begin
   FreeAndNil(LoopSound);
+  FreeAndNil(LoopSound2);
   //Free the one-shot voices (aliases share the cached sounds' data) before the
   //cache itself, so no alias is left pointing at unloaded sample data.
   if PlayingWaveforms <> nil then
@@ -1233,11 +1266,18 @@ begin
 end;
 
 var
+  //Two independent loop voices. Each has its own TLoopSignal and its own audio
+  //stream, so the main voice (the engine drone) and the second voice (a horn,
+  //a siren, anything that must not cut the drone) never share a render cursor
+  //and never stop each other. raylib's AudioCallback carries no stream or user
+  //data, so each channel gets its own callback that renders from its own signal.
   LoopSignal: TLoopSignal;
+  Loop2Signal: TLoopSignal;
 
-//Runs on the audio thread. Fills `Frames` mono float samples from the shared
+//Runs on the audio thread. Fills `Frames` mono float samples from a voice's
 //render core, so a pitch change is a continuous resample of what is already
-//playing: no gap at the loop point, no phase jump when the pitch moves.
+//playing: no gap at the loop point, no phase jump when the pitch moves. One
+//callback per channel, each bound to its own signal.
 procedure LoopAudioCallback(var Buffer; Frames: Cardinal); cdecl;
 var
   Out32: PSingle;
@@ -1247,6 +1287,17 @@ begin
   N := Integer(Frames);
   for I := 0 to N - 1 do
     Out32[I] := LoopSignal.NextSample;
+end;
+
+procedure Loop2AudioCallback(var Buffer; Frames: Cardinal); cdecl;
+var
+  Out32: PSingle;
+  I, N: Integer;
+begin
+  Out32 := PSingle(@Buffer);
+  N := Integer(Frames);
+  for I := 0 to N - 1 do
+    Out32[I] := Loop2Signal.NextSample;
 end;
 
 { TTyroLoopSound }
@@ -1270,21 +1321,95 @@ begin
   if FStream.Buffer = nil then
     Exit;
   //Publish the signal before the stream starts so the first callback sees it.
-  LoopSignal.Active := True;
-  LoopSignal.Samples := nil;
-  LoopSignal.SampleCount := 0;
-  LoopSignal.Wave := Proc;
-  LoopSignal.SampleRate := cDefaultSampleRate;
-  LoopSignal.BaseFrequency := FBaseFrequency;
-  LoopSignal.Rate := 1;
-  LoopSignal.Gain := 0;
-  LoopSignal.TargetGain := 1;
-  LoopSignal.GainStep := 1 / (0.008 * cDefaultSampleRate); //8 ms attack
-  LoopSignal.Reset;
+  FSignal := @LoopSignal;
+  FSignal.Active := True;
+  FSignal.Samples := nil;
+  FSignal.SampleCount := 0;
+  FSignal.Wave := Proc;
+  FSignal.SampleRate := cDefaultSampleRate;
+  FSignal.BaseFrequency := FBaseFrequency;
+  FSignal.Rate := 1;
+  FSignal.Gain := 0;
+  FSignal.TargetGain := 1;
+  FSignal.GainStep := 1 / (0.008 * cDefaultSampleRate); //8 ms attack
+  FSignal.Reset;
   SetAudioStreamVolume(FStream, Volume);
   SetAudioStreamCallback(FStream, LoopAudioCallback);
   PlayAudioStream(FStream);
   FValid := True;
+end;
+
+constructor TTyroLoopSound.CreateFromFile2(const AFileName: string; Volume: Single);
+var
+  W: TWave;
+  Src: PSingle;
+  I, Ch, Channels, MonoCount: Integer;
+  Sum: Single;
+begin
+  inherited Create;
+  FValid := False;
+  FStopping := False;
+  FFinished := False;
+  FBuffer := nil;
+  FBaseFrequency := 1; //a file's pitch is a speed multiplier, not a frequency
+  if AFileName = '' then
+    Exit;
+  RayLibSound.Open;
+  W := RayLib.LoadWave(PUTF8Char(UTF8String(AFileName)));
+  if not RayLib.IsWaveValid(W) then
+    Exit;
+  try
+    Channels := Integer(W.Channels);
+    if (Channels < 1) or (W.FrameCount < 1) or (W.SampleRate < 1) then
+      Exit;
+    MonoCount := Integer(W.FrameCount) div Channels;
+    if MonoCount < 1 then
+      Exit;
+    //raylib hands out interleaved floats in -1..1; mix down to mono because
+    //the loop stream is mono and a game loop is a position-free drone.
+    Src := RayLib.LoadWaveSamples(W);
+    if Src = nil then
+      Exit;
+    try
+      GetMem(FBuffer, MonoCount * SizeOf(Single));
+      if FBuffer = nil then
+        Exit;
+      for I := 0 to MonoCount - 1 do
+      begin
+        Sum := 0;
+        for Ch := 0 to Channels - 1 do
+          Sum := Sum + Src[I * Channels + Ch];
+        FBuffer[I] := Sum / Single(Channels);
+      end;
+    finally
+      RayLib.UnloadWaveSamples(Src);
+    end;
+
+    //Play at the file's own rate, so Rate = 1 is the natural pitch and the
+    //device does any rate conversion to its own mixer rate.
+    FStream := LoadAudioStream(W.SampleRate, 32, 1);
+    if FStream.Buffer = nil then
+      Exit;
+    //Publish the source before the stream starts so the first callback sees it.
+    FSignal := @Loop2Signal;
+    FSignal.Samples := FBuffer;
+    FSignal.SampleCount := MonoCount;
+    FSignal.Wave := nil;
+    FSignal.SampleRate := W.SampleRate;
+    FSignal.BaseFrequency := FBaseFrequency;
+    FSignal.Rate := 1;
+    FSignal.Gain := 0;
+    FSignal.TargetGain := 1;
+    FSignal.GainStep := 1 / (0.008 * W.SampleRate); //8 ms attack
+    FSignal.Reset;
+    FSignal.Active := True;
+    SetAudioStreamVolume(FStream, Volume);
+    SetAudioStreamCallback(FStream, Loop2AudioCallback);
+    PlayAudioStream(FStream);
+    FValid := True;
+  finally
+    RayLib.UnloadWave(W);
+  end;
 end;
 
 constructor TTyroLoopSound.CreateFromFile(const AFileName: string; Volume: Single);
@@ -1339,17 +1464,18 @@ begin
     if FStream.Buffer = nil then
       Exit;
     //Publish the source before the stream starts so the first callback sees it.
-    LoopSignal.Samples := FBuffer;
-    LoopSignal.SampleCount := MonoCount;
-    LoopSignal.Wave := nil;
-    LoopSignal.SampleRate := W.SampleRate;
-    LoopSignal.BaseFrequency := FBaseFrequency;
-    LoopSignal.Rate := 1;
-    LoopSignal.Gain := 0;
-    LoopSignal.TargetGain := 1;
-    LoopSignal.GainStep := 1 / (0.008 * W.SampleRate); //8 ms attack
-    LoopSignal.Reset;
-    LoopSignal.Active := True;
+    FSignal := @LoopSignal;
+    FSignal.Samples := FBuffer;
+    FSignal.SampleCount := MonoCount;
+    FSignal.Wave := nil;
+    FSignal.SampleRate := W.SampleRate;
+    FSignal.BaseFrequency := FBaseFrequency;
+    FSignal.Rate := 1;
+    FSignal.Gain := 0;
+    FSignal.TargetGain := 1;
+    FSignal.GainStep := 1 / (0.008 * W.SampleRate); //8 ms attack
+    FSignal.Reset;
+    FSignal.Active := True;
     SetAudioStreamVolume(FStream, Volume);
     SetAudioStreamCallback(FStream, LoopAudioCallback);
     PlayAudioStream(FStream);
@@ -1361,11 +1487,14 @@ end;
 
 destructor TTyroLoopSound.Destroy;
 begin
-  //Stop the audio thread reading the shared signal before the stream and the
+  //Stop the audio thread reading this voice's signal before the stream and the
   //sample buffer go away.
-  LoopSignal.Active := False;
-  LoopSignal.Samples := nil;
-  LoopSignal.SampleCount := 0;
+  if FSignal <> nil then
+  begin
+    FSignal.Active := False;
+    FSignal.Samples := nil;
+    FSignal.SampleCount := 0;
+  end;
   if FStream.Buffer <> nil then
   begin
     StopAudioStream(FStream);
@@ -1386,7 +1515,7 @@ begin
   if not FValid then
     Exit;
   //The fade-out has completed; the caller can now free this voice.
-  if FStopping and (LoopSignal.Gain <= 0.0001) then
+  if FStopping and (FSignal.Gain <= 0.0001) then
     FFinished := True;
 end;
 
@@ -1400,7 +1529,7 @@ begin
   //ways. Clamp only the degenerate zero/negative end so both stay valid.
   if Frequency < 0.01 then
     Frequency := 0.01;
-  LoopSignal.Rate := Frequency / FBaseFrequency;
+  FSignal.Rate := Frequency / FBaseFrequency;
 end;
 
 procedure TTyroLoopSound.SetVolume(Volume: Single);
@@ -1420,7 +1549,7 @@ begin
     Exit;
   //Ramp down instead of cutting the stream, then let Update free us.
   FStopping := True;
-  LoopSignal.TargetGain := 0;
+  FSignal.TargetGain := 0;
 end;
 
 procedure StartLoop(Proc: TWaveformProc; Frequency, Volume: Single);
@@ -1522,6 +1651,111 @@ function GetLoopLength: Single;
 begin
   if (LoopSignal.Samples <> nil) and (LoopSignal.SampleRate > 0) then
     Result := LoopSignal.SampleCount / LoopSignal.SampleRate
+  else
+    Result := 0;
+end;
+
+{ Second loop channel }
+
+procedure StartLoop2(Proc: TWaveformProc; Frequency, Volume: Single);
+var
+  Loop: TTyroLoopSound;
+begin
+  //Replace any current second-channel voice outright, exactly like StartLoop.
+  FreeAndNil(LoopSound2);
+  if SoundMuted then
+    Exit; //the request still retires the old voice, but starts nothing
+  Loop := TTyroLoopSound.Create(Proc, Frequency, Volume);
+  if Loop.Valid then
+    LoopSound2 := Loop
+  else
+    Loop.Free;
+end;
+
+procedure StartLoop2(WaveformName: string; Frequency, Volume: Single);
+var
+  wf: TWaveForm;
+begin
+  if WaveformName = '' then
+    StartLoop2(@Sin_Waveform, Frequency, Volume)
+  else
+  begin
+    wf := WaveForms.Find(WaveformName);
+    if wf = nil then
+      StartLoop2(@Sin_Waveform, Frequency, Volume)
+    else
+      StartLoop2(wf.Proc, Frequency, Volume);
+  end;
+end;
+
+procedure StartLoopFile2(const AFileName: string; Volume: Single);
+var
+  Loop: TTyroLoopSound;
+begin
+  //Replace any current second-channel voice outright, exactly like StartLoopFile.
+  FreeAndNil(LoopSound2);
+  if AFileName = '' then
+    Exit;
+  if not SysUtils.FileExists(AFileName) then
+  begin
+    if Assigned(OnAssetMissing) then
+      OnAssetMissing('Sound not found: ' + AFileName + ' - put the file next to your script.');
+    Exit;
+  end;
+  if SoundMuted then
+    Exit; //the request still retires the old voice, but starts nothing
+  Loop := TTyroLoopSound.CreateFromFile2(AFileName, Volume);
+  if Loop.Valid then
+    LoopSound2 := Loop
+  else
+    Loop.Free;
+end;
+
+procedure StopLoop2;
+begin
+  //Fade out; UpdateLoopSounds2 frees the voice once the envelope reaches zero.
+  if LoopSound2 <> nil then
+    LoopSound2.Stop;
+end;
+
+procedure SetLoopPitch2(Frequency: Single);
+begin
+  if LoopSound2 <> nil then
+    LoopSound2.SetPitch(Frequency);
+end;
+
+procedure SetLoopVolume2(Volume: Single);
+begin
+  if LoopSound2 <> nil then
+    LoopSound2.SetVolume(Volume);
+end;
+
+procedure UpdateLoopSounds2;
+begin
+  if LoopSound2 = nil then
+    Exit;
+  LoopSound2.Update;
+  if LoopSound2.Finished then
+    FreeAndNil(LoopSound2);
+end;
+
+function GetLoop2Active: Boolean;
+begin
+  Result := LoopSound2 <> nil;
+end;
+
+function GetLoop2Rate: Single;
+begin
+  if LoopSound2 <> nil then
+    Result := Loop2Signal.Rate
+  else
+    Result := 0;
+end;
+
+function GetLoop2Length: Single;
+begin
+  if (Loop2Signal.Samples <> nil) and (Loop2Signal.SampleRate > 0) then
+    Result := Loop2Signal.SampleCount / Loop2Signal.SampleRate
   else
     Result := 0;
 end;

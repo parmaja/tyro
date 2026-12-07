@@ -411,6 +411,13 @@ type
     function LoopPitch_func(L: Plua_State): integer; cdecl;
     function LoopVolume_func(L: Plua_State): integer; cdecl;
     function LoopStop_func(L: Plua_State): integer; cdecl;
+    //The second, independent loop channel: same five commands, aimed at a
+    //voice that plays over the main one instead of replacing it.
+    function LoopPlay2_func(L: Plua_State): integer; cdecl;
+    function LoopFile2_func(L: Plua_State): integer; cdecl;
+    function LoopPitch2_func(L: Plua_State): integer; cdecl;
+    function LoopVolume2_func(L: Plua_State): integer; cdecl;
+    function LoopStop2_func(L: Plua_State): integer; cdecl;
     //sound.generate(file, freq, ms [, wave [, volume]]) -> true | nil, err
     function Generate_func(L: Plua_State): integer; cdecl;
   end;
@@ -2170,6 +2177,25 @@ begin
   begin
     L.PushNumber(GetLoopRate);
     Result := 1;
+  end
+  else if field = 'looping2' then
+    //sound.looping2 - is the second loop voice alive right now? Read-only
+    //diagnostic, the horn channel's counterpart to sound.looping.
+  begin
+    L.PushBoolean(GetLoop2Active);
+    Result := 1;
+  end
+  else if field = 'looplength2' then
+    //sound.looplength2 - one pass of the second channel's source, in seconds.
+  begin
+    L.PushNumber(GetLoop2Length);
+    Result := 1;
+  end
+  else if field = 'looprate2' then
+    //sound.looprate2 - how fast the second channel's source is being read.
+  begin
+    L.PushNumber(GetLoop2Rate);
+    Result := 1;
   end;
 end;
 
@@ -2741,6 +2767,12 @@ begin
   //  sound.loopVolume(0..1)
   //  sound.loopStop()
   //  sound.looping / looplength / looprate   read-only diagnostics
+  //The second channel: an independent loop voice that plays *over* the main
+  //one instead of replacing it - a horn or siren on top of an engine drone.
+  //  sound.loopPlay2(freq | wave, freq [, volume])
+  //  sound.loopFile2("file.ogg" [, volume])
+  //  sound.loopPitch2 / loopVolume2 / loopStop2
+  //  sound.looping2 / looplength2 / looprate2  read-only diagnostics
   Lua.State.Register('sound', 'load', Sound, Sound.Load_func);
   Lua.State.Register('sound', 'unload', Sound, Sound.Unload_func);
   Lua.State.Register('sound', 'beep', Sound, Sound.Beep_func);
@@ -2752,6 +2784,11 @@ begin
   Lua.State.Register('sound', 'loopPitch', Sound, Sound.LoopPitch_func);
   Lua.State.Register('sound', 'loopVolume', Sound, Sound.LoopVolume_func);
   Lua.State.Register('sound', 'loopStop', Sound, Sound.LoopStop_func);
+  Lua.State.Register('sound', 'loopPlay2', Sound, Sound.LoopPlay2_func);
+  Lua.State.Register('sound', 'loopFile2', Sound, Sound.LoopFile2_func);
+  Lua.State.Register('sound', 'loopPitch2', Sound, Sound.LoopPitch2_func);
+  Lua.State.Register('sound', 'loopVolume2', Sound, Sound.LoopVolume2_func);
+  Lua.State.Register('sound', 'loopStop2', Sound, Sound.LoopStop2_func);
   Lua.State.Register('sound', Sound); //Should be last one
 
   //radio (radio.play(url), radio.pause(), radio.resume(), radio.stop()
@@ -5435,6 +5472,75 @@ end;
 function TLuaSound.LoopStop_func(L: Plua_State): integer; cdecl;
 begin
   FScript.AddQueueObject(TStopLoopSoundObject.Create);
+  Result := 0;
+end;
+
+function TLuaSound.LoopPlay2_func(L: Plua_State): integer; cdecl;
+var
+  WaveName: string;
+  Freq, Volume: Single;
+  c: Integer;
+begin
+  // sound.loopPlay2(freq [, volume])
+  // sound.loopPlay2(wave, freq [, volume])
+  c := L.ArgsCount;
+  Volume := 1;
+  if lua_type(L, 1) = LUA_TSTRING then
+  begin
+    WaveName := L.ToString(1);
+    Freq := L.ToNumber(2);
+    if c >= 3 then
+      Volume := L.ToNumber(3);
+  end
+  else
+  begin
+    WaveName := '';
+    Freq := L.ToNumber(1);
+    if c >= 2 then
+      Volume := L.ToNumber(2);
+  end;
+  FScript.AddQueueObject(TStartLoop2SoundObject.Create(WaveName, Freq, Volume));
+  Result := 0;
+end;
+
+function TLuaSound.LoopFile2_func(L: Plua_State): integer; cdecl;
+var
+  aFile: string;
+  Volume: Single;
+begin
+  // sound.loopFile2(file [, volume])
+  //Resolve like sound.loopFile so a path relative to the script works whatever
+  //the process cwd is; the engine then loops the decoded samples on the second
+  //channel, over the main voice.
+  if L.ArgsCount < 1 then
+  begin
+    L.PushNil;
+    L.PushString('sound.loopFile2: needs a file name');
+    Exit(2);
+  end;
+  aFile := Res.GuessFileName(L.ToString(1), Res.WorkPath);
+  Volume := 1;
+  if L.ArgsCount >= 2 then
+    Volume := L.ToNumber(2);
+  FScript.AddQueueObject(TStartLoopFile2Object.Create(aFile, Volume));
+  Result := 0;
+end;
+
+function TLuaSound.LoopPitch2_func(L: Plua_State): integer; cdecl;
+begin
+  FScript.AddQueueObject(TSetLoopPitch2Object.Create(L.ToNumber(1)));
+  Result := 0;
+end;
+
+function TLuaSound.LoopVolume2_func(L: Plua_State): integer; cdecl;
+begin
+  FScript.AddQueueObject(TSetLoopVolume2Object.Create(L.ToNumber(1)));
+  Result := 0;
+end;
+
+function TLuaSound.LoopStop2_func(L: Plua_State): integer; cdecl;
+begin
+  FScript.AddQueueObject(TStopLoop2SoundObject.Create);
   Result := 0;
 end;
 

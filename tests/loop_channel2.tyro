@@ -1,0 +1,94 @@
+--======================================================================
+--  loop_channel2.tyro - the second loop channel
+--
+--  Run:  bin\tyro.exe tests\loop_channel2.tyro --exit:6
+--
+--  The gap: the engine had exactly one loop voice, and sound.loopFile()
+--  replaced it outright. A game that wants a gapless drone *and* an effect at
+--  once - Road Fighter's engine sample under a held horn - had no way to play
+--  both. The engine now carries a second, independent loop voice:
+--  sound.loopFile2()/loopPlay2()/loopPitch2()/loopVolume2()/loopStop2, with
+--  sound.looping2/looplength2/looprate2 diagnostics.
+--
+--  This checks the contract that matters:
+--    1. the second channel starts without touching the main voice
+--    2. both are alive at once (the horn over the drone)
+--    3. stopping the second channel leaves the main one running
+--    4. loopPitch2 retunes the second channel only, and looprate2 reports it
+--    5. loopFile2 reports the file's own length
+--
+--  It cannot assert "audible" headlessly; the coexistence and the independent
+--  stop are what separate a second channel from a retrigger.
+--======================================================================
+
+local out = openfile("loop_channel2_out.txt", "w")
+if not out then
+  println("loop_channel2.tyro: could not open loop_channel2_out.txt")
+  exit(1)
+end
+
+local failures = 0
+local function check(ok, what)
+  if ok then
+    out:write("PASS " .. what .. "\n")
+  else
+    out:write("FAIL " .. what .. "\n")
+    failures = failures + 1
+  end
+end
+
+window.show(320, 240)
+window.backcolor = colors.black
+
+-- A short WAV so the test needs no shipped asset.
+check(sound.generate("loop_channel2_probe.wav", 440, 300, "sine", 0.5),
+  "generated a probe WAV")
+
+local frame = 0
+
+function update(dt)
+  frame = frame + 1
+
+  if frame == 3 then
+    -- The main voice: the engine drone.
+    sound.loopPlay("Engine", 60, 0.1)
+    check(true, "main loopPlay accepted")
+  elseif frame == 8 then
+    check(sound.looping == true, "main loop is playing")
+    -- The second channel: the horn, over the drone.
+    sound.loopFile2("loop_channel2_probe.wav", 0.5)
+    check(true, "loopFile2 accepted")
+  elseif frame == 14 then
+    -- The point of the whole feature: both at once.
+    check(sound.looping == true, "main loop still playing under the horn")
+    check(sound.looping2 == true, "second channel is playing")
+    check(sound.looplength2 > 0.2 and sound.looplength2 < 1.0,
+      string.format("second channel length is the file's (%.3f s)", sound.looplength2))
+    -- Retune the second channel only.
+    sound.loopPitch2(1.5)
+    check(true, "loopPitch2 accepted")
+  elseif frame == 20 then
+    check(math.abs(sound.looprate2 - 1.5) < 0.001,
+      "loopPitch2(1.5) is applied to the second channel")
+    check(math.abs(sound.looprate - 1) < 0.001,
+      "the main channel's rate is untouched by loopPitch2")
+    -- Stop the horn; the drone must survive.
+    sound.loopStop2()
+    check(true, "loopStop2 accepted")
+  elseif frame == 26 then
+    check(sound.looping2 == false, "second channel stopped")
+    check(sound.looping == true, "main loop survives loopStop2")
+    sound.loopStop()
+  elseif frame == 32 then
+    check(sound.looping == false, "main loop stopped")
+    check(sound.looping2 == false, "second channel stays stopped")
+
+  elseif frame == 34 then
+    out:write("failures=" .. failures .. "\n")
+    out:close()
+    exit(failures > 0 and 1 or 0)
+  end
+end
+
+function draw()
+end
