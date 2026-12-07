@@ -2113,6 +2113,14 @@ begin
     L.PushBoolean(SoundMuted);
     Result := 1;
   end;
+  if field = 'streams' then
+    //music.streams - how many file-music streams are open right now. A play
+    //replaces the previous track, so this stays 0 or 1 (a layered stream would
+    //show 2+). Read-only diagnostic, like queue.depth.
+  begin
+    L.PushInteger(GetMusicFileCount);
+    Result := 1;
+  end;
 end;
 
 { TLuaSound }

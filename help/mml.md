@@ -214,6 +214,21 @@ right choice for a level theme. A one-shot `music.play()` frees itself when the
 track ends. Both forms are queued on the engine thread like every other audio
 command, so the file must exist on disk when the call runs.
 
+**A new `music.play()` replaces the current file music.** There is one file
+music channel, so starting the level theme stops the intro sting rather than
+mixing the two together - you do not need to call `music.stop()` between
+tracks. (`music.mml()` is the exception: a melody still joins in, because MML
+is a separate polyphonic system. Call `music.stop()` first if you want a file
+track alone.)
+
+To see how many file-music streams are open, read the read-only
+`music.streams` counter - it is `0` when silent and `1` while a track plays
+(it only goes higher if you deliberately layer streams by hand):
+
+```tyro
+println(music.streams)   -- 0, or 1 while a file track is open
+```
+
 ---
 
 ## Fun Examples for Kids!

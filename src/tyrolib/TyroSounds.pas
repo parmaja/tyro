@@ -243,6 +243,13 @@ procedure StopMML;
 procedure SetMusicVolume(Volume: Single);
 function GetMusicVolume: Single;
 
+//How many file-music streams music.play() currently has open - music.streams.
+//Playing a track replaces the previous one, so this is 0 (silent) or 1 (one
+//track open) in normal use; it only reports more than one if a caller layers
+//streams by hand. A read-only window for tests and diagnostics, like
+//queue.depth, not something a game needs to set.
+function GetMusicFileCount: Integer;
+
 procedure PlayWaveform(Proc: TWaveformProc; Freq, Duration: Single); overload;
 procedure PlayWaveform(WaveformName: string; Freq, Duration: Single); overload;
 //One-shot SFX from an audio file (raylib LoadSound: .wav) - sound.play().
@@ -932,6 +939,19 @@ end;
 function GetMusicVolume: Single;
 begin
   Result := MusicVolume;
+end;
+
+function GetMusicFileCount: Integer;
+begin
+  //Playing holds music streams only (PlayMusicFile is its sole writer), so its
+  //integer count is the answer. Read it as a plain number instead of walking
+  //the list: this getter runs on the script worker thread while the main thread
+  //may add or free a stream, and dereferencing an entry could touch a freed
+  //object. A stale count for one frame is harmless; a dangling pointer is not.
+  if (RayLibSound = nil) or (RayLibSound.Playing = nil) then
+    Result := 0
+  else
+    Result := RayLibSound.Playing.Count;
 end;
 
 procedure PlayMML(const Song: TmmlSong; Loop: Boolean);

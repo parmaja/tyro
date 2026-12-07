@@ -846,6 +846,13 @@ var
   Music: TRayMusic;
 begin
   Open;
+  //One music stream at a time. "Play this file as the music" means it
+  //replaces whatever was playing, the way SDL_mixer's single music channel
+  //behaves in the games this engine hosts: starting the level theme while the
+  //intro jingle is still running must not leave the two layered together.
+  //Without this, every music.play() left the previous stream in Playing and
+  //the tracks mixed.
+  StopMusicFiles;
   Music := TRayMusic.Create;
   try
     Music.MusicStream := LoadMusicStream(PUTF8Char(FileName));
