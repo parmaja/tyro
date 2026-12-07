@@ -810,7 +810,12 @@ end
 --
 -- rf_states does the arithmetic (car.engine_pitch / car.engine_on); this
 -- only talks to the audio device, so the simulation stays headless.
-local ENGINE_VOLUME = 0.22
+--
+-- car_running.ogg is a quiet sample (peak amplitude ~0.23), so it is played at
+-- full volume, like the original does (sound.py:Sound_make_working_chunk sets
+-- the chunk to MIX_MAX_VOLUME). A lower gain buried the drone under the music
+-- and the crash/horn effects.
+local ENGINE_VOLUME = 1.0
 local engine_on = false
 local engine_pitch = 0
 
@@ -875,6 +880,32 @@ local SOUND_FILES = {
   menumove  = "sound/menu_move.wav",
   menuselect = "sound/menu_select.ogg",
 }
+
+-- ---- Horn audio ------------------------------------------------------
+-- The original honks on its global select key, held down for as long as it is
+-- pressed, on its own SDL channel (game.py:643-653). rf_states records the
+-- held state as G.horn_on; this owns the device and runs the horn on the
+-- engine's second loop channel, so the horn plays over the engine drone
+-- instead of replacing it. Same data-driven split as the drone: the sim only
+-- writes down what should be sounding, and a probe never reaches the device.
+--
+-- Declared after SOUND_FILES so the horn file is an upvalue, not a global.
+local HORN_VOLUME = 1.0
+local horn_on = false
+
+local function update_horn_audio()
+  -- The horn only sounds while the car is being driven (the original gates it
+  -- on game_state == 0, i.e. the playing state), and stops the moment the
+  -- state leaves playing.
+  local want = G.horn_on == true and G.state == C.PLAYING_STATE
+  if want and not horn_on then
+    horn_on = true
+    sound.loopFile2(SOUND_FILES.horn, HORN_VOLUME)
+  elseif not want and horn_on then
+    horn_on = false
+    sound.loopStop2()
+  end
+end
 
 -- The music tracks, by the names the simulation uses. Each entry is the
 -- file and whether it loops: the menu and the two level themes run until
@@ -1090,6 +1121,7 @@ function update(dt)
   end
 
   update_engine_audio()
+  update_horn_audio()
   drain_sounds()
   drain_music()
 

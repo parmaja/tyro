@@ -26,6 +26,11 @@ M.GLOBAL_ESCAPE = "escape"
 M.GLOBAL_SELECT = "enter"
 M.GLOBAL_QUIT   = "f12"
 
+-- The horn: the original honks on its global select key, held down for as
+-- long as it is pressed (game.py:643-653). The port keeps the same key but
+-- names it here so the binding is one obvious place to change.
+M.HORN_KEY = "enter"
+
 -- ---- Key names, for the options screen -------------------------------
 -- The Python asks SDL for the key's name and upper-cases it, so the
 -- options list reads "RIGHT : RIGHT". Tyro key names are already close;
@@ -235,6 +240,18 @@ end
 
 function M.fire_pressed(b, sfx)
   return M.fire_down(b, sfx) and not prev[slot_of(b)].fire
+end
+
+-- The horn is a global key, not a per-player one, so it has no slot: a probe
+-- drives it with the "horn" field of the script table, exactly like the driving
+-- keys, and a live run reads the real key (or the pad's start, the closest
+-- thing a pad has to a horn). Keeping it here, beside the other held states,
+-- is what lets a headless probe honk without a window.
+function M.horn_down()
+  if scripted then
+    return scripted.horn == true
+  end
+  return keyboard.down(M.HORN_KEY)
 end
 
 -- Snapshot one player's driving keys. rf_states calls this at the *end* of

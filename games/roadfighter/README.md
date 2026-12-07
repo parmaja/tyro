@@ -106,7 +106,17 @@ The engine drone is the original's own sample, not a synthesised tone:
 `sound/car_running.ogg` is looped gaplessly by the engine's `sound.loopFile` /
 `sound.loopPitch` voice, and `car.engine_pitch` (set in `rf_states`) is the
 Python's resample factor — 1.0 at the sample's own rate, ±1 semitone across the
-speed range.
+speed range. The sample is quiet (peak ~0.23), so it is played at full volume,
+as the original does, to stay audible over the music and effects.
+
+The horn is the original's `sound/horn.ogg`, held down on the select key for as
+long as it is pressed (game.py:643-653). `rf_states` records the held state as
+`G.horn_on` (through `rf_input`'s `horn` script field, so a probe can honk
+headlessly), and `roadfighter.tyro` runs it on the engine's **second loop
+voice** — `sound.loopFile2` / `sound.loopStop2` — so the horn plays over the
+engine drone instead of replacing it. The menu blips `sound/menu_move.wav`
+whenever the selected item actually changes, silent at the ends of the list,
+matching the original.
 
 ## Files
 

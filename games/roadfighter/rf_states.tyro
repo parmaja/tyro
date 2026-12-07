@@ -76,6 +76,10 @@ function M.new(seed, hi)
     game_mode = 0,
     level = 1,
     hi = hi or 0,
+    -- The horn is a held key, so the simulation records whether it is down
+    -- this tick; the game layer starts the looping voice on the press and
+    -- stops it on release (game.py:643-653).
+    horn_on = false,
     -- Fuel and score are NOT here: in the original both live on the
     -- player car (player_car_object.py:72-73), because two players each
     -- have their own. `cars` is the focusing list, in the original's
@@ -475,12 +479,20 @@ local function step_menu(G)
       G.menu_item = 0
     end
   elseif G.menu_state == 2 then
+    -- The selection moves on a press edge, and the blip fires only when the
+    -- highlight actually lands on another item: at the ends of the list the
+    -- clamp keeps menu_item put, and the original stays silent there too
+    -- (menu_state.py:54-60).
+    local before = G.menu_item
     if K.down_pressed(G.keys or K.DEFAULTS) then
       G.menu_item = G.menu_item + 1
     elseif K.up_pressed(G.keys or K.DEFAULTS) then
       G.menu_item = G.menu_item - 1
     end
     G.menu_item = math.max(0, math.min(#page.items - 1, G.menu_item))
+    if G.menu_item ~= before then
+      G.sound("menumove")
+    end
 
     if K.fire_pressed(G.keys or K.DEFAULTS) or keyboard.pressed(K.GLOBAL_SELECT) then
       -- Page 0 / item 0 is ONE PLAYER, item 1 is TWO PLAYERS: start the
@@ -1155,6 +1167,13 @@ local function step_playing(G)
   if G.ticks == 0 then
     G.sound("carstart")
   end
+
+  -- The horn (game.py:643-653): a held key. The simulation only records
+  -- whether the key is down this tick; the game layer owns the looping voice
+  -- and starts/stops it from G.horn_on, the same data-driven split the engine
+  -- drone uses. K.horn_down() reads the script table when a probe is driving,
+  -- so a headless check can honk without a window.
+  G.horn_on = K.horn_down()
 
   local keys = G.keys or K.DEFAULTS
 
