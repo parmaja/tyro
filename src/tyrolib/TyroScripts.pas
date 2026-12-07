@@ -35,6 +35,9 @@ type
     procedure Cancel; virtual;
     function GetCancelled: Boolean;
     property Cancelled: Boolean read GetCancelled;
+    //Create the event now, so a caller on another thread can Wait() on it
+    //before the queue object has run (see TLuaSound's loop handles).
+    procedure CreateEvent;
   end;
 
   { TQueueObjects }
@@ -717,87 +720,67 @@ type
 
    { TStartLoopSoundObject }
 
+   { sound.loopPlay(wave, freq [, volume]) / sound.loopPlay(freq [, volume]) -
+     add a waveform loop voice to the list and report its handle. Handle is
+     written by DoExecute on the engine thread; the script thread waits on the
+     object's event to read it (see TLuaSound.LoopPlay_func). }
    TStartLoopSoundObject = class(TQueueObject)
    public
      WaveName: string;
      Frequency: Single;
      Volume: Single;
+     Handle: Integer;
      constructor Create(const AWaveName: string; AFrequency, AVolume: Single);
      procedure DoExecute; override;
    end;
 
    { TStartLoopFileObject }
 
-   { sound.loopFile("file.ogg" [, volume]) - loop a decoded audio file. }
+   { sound.loopFile("file.ogg" [, volume]) - add a decoded audio file loop to
+     the list and report its handle, the same way as loopPlay. }
    TStartLoopFileObject = class(TQueueObject)
    public
      FileName: string;
      Volume: Single;
+     Handle: Integer;
      constructor Create(const AFileName: string; AVolume: Single);
      procedure DoExecute; override;
    end;
 
    { TStopLoopSoundObject }
 
+   { sound.loopStop([handle]) - stop one loop voice by its stable handle. With
+     no handle the first voice is stopped, as before. }
    TStopLoopSoundObject = class(TQueueObject)
    public
+     Handle: Integer;
+     constructor Create(AHandle: Integer = 0);
      procedure DoExecute; override;
    end;
 
    { TSetLoopPitchObject }
 
+   { sound.loopPitch(handle, rate) / sound.loopPitch(rate) - retune one voice.
+     The no-handle form addresses the first voice. }
    TSetLoopPitchObject = class(TQueueObject)
    public
+     Handle: Integer;
      Frequency: Single;
-     constructor Create(AFrequency: Single);
+     constructor Create(AHandle: Integer; AFrequency: Single); overload;
+     constructor Create(AFrequency: Single); overload;
      procedure DoExecute; override;
    end;
 
    { TSetLoopVolumeObject }
 
+   { sound.loopVolume(handle, vol) / sound.loopVolume(vol) - set one voice's
+     volume. The no-handle form addresses the first voice. }
    TSetLoopVolumeObject = class(TQueueObject)
    public
+     Handle: Integer;
      Volume: Single;
-     constructor Create(AVolume: Single);
-     procedure DoExecute; override;
-   end;
-
-   { Second loop channel - the same five commands as above, but aimed at the
-     independent second voice so a horn can play over the engine drone. }
-
-   TStartLoop2SoundObject = class(TQueueObject)
-   public
-     WaveName: string;
-     Frequency: Single;
-     Volume: Single;
-     constructor Create(const AWaveName: string; AFrequency, AVolume: Single);
-     procedure DoExecute; override;
-   end;
-
-   TStartLoopFile2Object = class(TQueueObject)
-   public
-     FileName: string;
-     Volume: Single;
-     constructor Create(const AFileName: string; AVolume: Single);
-     procedure DoExecute; override;
-   end;
-
-   TStopLoop2SoundObject = class(TQueueObject)
-   public
-     procedure DoExecute; override;
-   end;
-
-   TSetLoopPitch2Object = class(TQueueObject)
-   public
-     Frequency: Single;
-     constructor Create(AFrequency: Single);
-     procedure DoExecute; override;
-   end;
-
-   TSetLoopVolume2Object = class(TQueueObject)
-   public
-     Volume: Single;
-     constructor Create(AVolume: Single);
+     constructor Create(AHandle: Integer; AVolume: Single); overload;
+     constructor Create(AVolume: Single); overload;
      procedure DoExecute; override;
    end;
 
@@ -1480,7 +1463,8 @@ end;
 
 procedure TStartLoopSoundObject.DoExecute;
 begin
-  StartLoop(WaveName, Frequency, Volume);
+  Handle := AddLoop(WaveName, Frequency, Volume);
+  SetEvent;
 end;
 
 { TStartLoopFileObject }
@@ -1494,94 +1478,63 @@ end;
 
 procedure TStartLoopFileObject.DoExecute;
 begin
-  StartLoopFile(FileName, Volume);
+  Handle := AddLoopFile(FileName, Volume);
+  SetEvent;
 end;
 
 { TStopLoopSoundObject }
 
+constructor TStopLoopSoundObject.Create(AHandle: Integer);
+begin
+  inherited Create;
+  Handle := AHandle;
+end;
+
 procedure TStopLoopSoundObject.DoExecute;
 begin
-  StopLoop;
+  StopLoop(Handle);
 end;
 
 { TSetLoopPitchObject }
 
+constructor TSetLoopPitchObject.Create(AHandle: Integer; AFrequency: Single);
+begin
+  inherited Create;
+  Handle := AHandle;
+  Frequency := AFrequency;
+end;
+
 constructor TSetLoopPitchObject.Create(AFrequency: Single);
 begin
   inherited Create;
+  Handle := 0;
   Frequency := AFrequency;
 end;
 
 procedure TSetLoopPitchObject.DoExecute;
 begin
-  SetLoopPitch(Frequency);
+  SetLoopPitch(Handle, Frequency);
 end;
 
 { TSetLoopVolumeObject }
 
+constructor TSetLoopVolumeObject.Create(AHandle: Integer; AVolume: Single);
+begin
+  inherited Create;
+  Handle := AHandle;
+  Volume := AVolume;
+end;
+
 constructor TSetLoopVolumeObject.Create(AVolume: Single);
 begin
   inherited Create;
+  Handle := 0;
   Volume := AVolume;
 end;
 
 procedure TSetLoopVolumeObject.DoExecute;
 begin
-  SetLoopVolume(Volume);
-end;
-
-{ Second loop channel queue objects }
-
-constructor TStartLoop2SoundObject.Create(const AWaveName: string; AFrequency, AVolume: Single);
-begin
-  inherited Create;
-  WaveName := AWaveName;
-  Frequency := AFrequency;
-  Volume := AVolume;
-end;
-
-procedure TStartLoop2SoundObject.DoExecute;
-begin
-  StartLoop2(WaveName, Frequency, Volume);
-end;
-
-constructor TStartLoopFile2Object.Create(const AFileName: string; AVolume: Single);
-begin
-  inherited Create;
-  FileName := AFileName;
-  Volume := AVolume;
-end;
-
-procedure TStartLoopFile2Object.DoExecute;
-begin
-  StartLoopFile2(FileName, Volume);
-end;
-
-procedure TStopLoop2SoundObject.DoExecute;
-begin
-  StopLoop2;
-end;
-
-constructor TSetLoopPitch2Object.Create(AFrequency: Single);
-begin
-  inherited Create;
-  Frequency := AFrequency;
-end;
-
-procedure TSetLoopPitch2Object.DoExecute;
-begin
-  SetLoopPitch2(Frequency);
-end;
-
-constructor TSetLoopVolume2Object.Create(AVolume: Single);
-begin
-  inherited Create;
-  Volume := AVolume;
-end;
-
-procedure TSetLoopVolume2Object.DoExecute;
-begin
-  SetLoopVolume2(Volume);
+  SetLoopVolume(Handle, Volume);
 end;
 
 { TDrawSetAlphaObject }
@@ -1674,6 +1627,11 @@ procedure TQueueObject.SetEvent;
 begin
   if FEvent <> nil then
     FEvent.SetEvent;
+end;
+
+procedure TQueueObject.CreateEvent;
+begin
+  EventNeeded;
 end;
 
 { TQueueObjects }
