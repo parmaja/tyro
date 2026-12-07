@@ -107,6 +107,7 @@ render cost, but both are compiled out in Release and always read 0.
 | `rf_collide.tyro` | per-pixel collision masks, read out of the tile sheets as run-lists |
 | `rf_map.tyro` | level loading, culling, and the per-layer draw through the canvas queue |
 | `make_assets.lua` | bakes the original `.mg2` maps into `maps/levelN.lua` |
+| `make_sprites.lua` | splits the packed sprite sheets into transparent `img/sprites/*.png` |
 | `roadmap.md` | the port plan: measurements, engine gaps, phases, decisions |
 
 The split exists so the brain can be tested without a window:
@@ -174,25 +175,38 @@ original game's own files, converted where a conversion is needed. They are
 all committed, so a fresh checkout runs without regenerating anything. This
 section is for when one of them changes.
 
-**The maps are the only generated files.** `maps/levelN.mg2` is the original
-Mappy map, and `maps/levelN.lua` is the baked form `rf_map.tyro` requires.
-Rebake all six from the Tyro folder:
+Two kinds of file are generated. **The maps:** `maps/levelN.mg2` is the
+original Mappy map, and `maps/levelN.lua` is the baked form `rf_map.tyro`
+requires. **The sprites:** the original sheets pack three columns into every
+sprite PNG — picture, alpha mask, collision mask — and `img/sprites/*.png`
+is the picture column rebuilt as real transparent art. Regenerate both from
+the Tyro folder:
 
 ```
 bin\tyro.exe games\roadfighter\make_assets.lua --exit:3
+bin\tyro.exe games\roadfighter\make_sprites.lua --exit:3
 ```
 
-The bake is deterministic — rerunning it on unchanged `.mg2` input reproduces
-all six `.lua` files byte for byte, so a diff after a rebake means the input
-really changed. It is also strict on purpose: a malformed `.mg2` stops the
-bake rather than producing a level that is subtly wrong. No Python is
-involved; the conversion runs inside Tyro, in Lua.
+Both are deterministic — rerunning them on unchanged input reproduces their
+outputs byte for byte, so a diff afterwards means the input really changed.
+They are also strict on purpose: a malformed `.mg2` stops the bake, and a
+sheet that will not load is reported, rather than producing a level or sprite
+that is subtly wrong. No Python is involved; both run inside Tyro, in Lua.
+
+`make_sprites.lua` mirrors what the SDL original does when it loads a tile
+(`surface_mask_from_bitmap`, `auxiliar.py:297`): the alpha of each pixel is
+the greyscale of the mask column beside it. It keeps the frame grid — a frame
+stays at the same `(sx, sy)` — so every tile rectangle in the game and the
+baked maps works unchanged. The original packed sheets stay in `img/`: the
+game still reads their third column for collision (`M.MASK_SHEETS` in
+`rf_objects.tyro`), while drawing uses the transparent copy (`M.SHEETS`).
 
 The rest are copied verbatim from the original and need no tooling:
 
 | What | Where | Notes |
 |------|-------|-------|
-| Sprites and tiles | `img/*.png` | cut at draw time with `sheet.image`, not baked into `.sprite` atlases |
+| Packed sprite sheets | `img/*.png` | original three-column layout; kept for collision masks |
+| Transparent sprites | `img/sprites/*.png` | generated from the packed sheets; what gets drawn |
 | Level maps | `maps/*.mg2` | Mappy format, one per level; the `.lua` beside it is the bake |
 | Sound and music | `sound/*.ogg`, `*.wav` | `SOUND_FILES` / `MUSIC_FILES` in `roadfighter.tyro` name them |
 

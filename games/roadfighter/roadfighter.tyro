@@ -318,8 +318,8 @@ end
 -- and one wreck (player_car_object.py:409-414, EXPLOSION_TILES = 1).
 -- Columns 1 and 2 are the same poses lit differently and are unused.
 local CAR_W, CAR_H = 32, 32
-local CAR_IMAGE = "img/car1.png"
-local CAR2_IMAGE = "img/car2.png"
+local CAR_IMAGE = "img/sprites/car1.png"
+local CAR2_IMAGE = "img/sprites/car2.png"
 
 -- ---- Tyre marks ------------------------------------------------------
 -- The original paints marks into one persistent dx*dy surface and blits it
@@ -487,7 +487,7 @@ local MINIMAP_IMAGE = {
 -- The minicars are 9 px wide: the PNG is 18 wide and the tile takes half
 -- of it (roadfighter.py:119-120, `w // 2`).
 local MINICAR_W, MINICAR_H = 9, 16
-local MINICAR_IMAGE = { "img/minicar1.png", "img/minicar2.png" }
+local MINICAR_IMAGE = { "img/sprites/minicar1.png", "img/sprites/minicar2.png" }
 
 -- The minimap window, then the cars plotted down it. The original blits
 -- the window and fades it in over 25 ticks (roadfighter.py:311-315); the
@@ -612,7 +612,7 @@ end
 --
 -- The player car is in world.objects too, but draw_player_car paints it, so
 -- it is skipped here rather than drawn twice.
-local EXPLOSION_IMAGE = "img/explosion.png"
+local EXPLOSION_IMAGE = "img/sprites/explosion.png"
 local EXPLOSION_FRAME = 64
 
 local function draw_object(o, sx, sy, vp_w, vp_h)

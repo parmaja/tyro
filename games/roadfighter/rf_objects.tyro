@@ -35,10 +35,26 @@ local M = {}
 
 -- ---- The sheet each object's art lives in ----------------------------
 -- The original builds CTiles from these at load time (game.py:278-321).
--- A tile here is {file, sx, sy, w, h}: the picture's rectangle. The
--- collision mask sits in the third column of the same sheet, which is
--- where rf_collide.mask_from_sheet reads it from.
+-- A tile here is {file, sx, sy, w, h}: the picture's rectangle.
+--
+-- Two sets:
+--   SHEETS       the transparent art exported by make_sprites.lua, which is
+--                what gets drawn. Same frame grid as the packed sheet, so
+--                every sx/sy below is unchanged.
+--   MASK_SHEETS  the original packed sheets, still needed for collision:
+--                the mask sits in the third column there, which is where
+--                rf_collide.mask_from_sheet reads it from.
 M.SHEETS = {
+  player1 = "img/sprites/car1.png",
+  player2 = "img/sprites/car2.png",
+  enemy   = "img/sprites/enemycars.png",
+  fuel    = "img/sprites/fuel.png",
+  obstacles = "img/sprites/obstacles.png",
+  explosion = "img/sprites/explosion.png",
+  semaphore = "img/sprites/semaphore.png",
+}
+
+M.MASK_SHEETS = {
   player1 = "img/car1.png",
   player2 = "img/car2.png",
   enemy   = "img/enemycars.png",
@@ -119,7 +135,7 @@ local function rect_mask(rect)
     rect.w .. ":" .. rect.h
   local m = mask_cache[key]
   if m == nil then
-    m = X.mask_from_sheet(M.SHEETS[rect.file], rect.sx, rect.sy,
+    m = X.mask_from_sheet(M.MASK_SHEETS[rect.file], rect.sx, rect.sy,
       rect.w, rect.h)
     if not m then
       -- a missing mask means the object can never collide, which is the
@@ -207,9 +223,10 @@ end
 -- level's `files` list) and stores rects as arrays; object art is a table
 -- with a `file` key from M.SHEETS. These two turn the former into the
 -- latter, so a level tile (the semaphore's frames) can be handed to the
--- same draw and mask code the sprite objects use.
+-- same draw and mask code the sprite objects use. Levels name the original
+-- packed sheets, so match against MASK_SHEETS and return the shared key.
 local function sheet_key(path)
-  for key, file in pairs(M.SHEETS) do
+  for key, file in pairs(M.MASK_SHEETS) do
     if file == path then
       return key
     end
