@@ -104,6 +104,26 @@ if ((Test-Path $conf) -and ((Get-Content $conf -Raw) -match 'title=Export Probe'
 }
 Remove-Item 'tests\temp_export' -Recurse -Force -ErrorAction SilentlyContinue
 
+# Road Fighter's skid sound (car_brake.ogg on a spin). It runs from the game's
+# own folder, because the game loads img/ sound/ and maps/ relative to the
+# process folder rather than the script, so it cannot go in $cases above.
+# The golden is written next to the script.
+Remove-Item 'tests\roadfighter_skid_out.txt' -ErrorAction SilentlyContinue
+Push-Location 'games\roadfighter'
+& '..\..\bin\tyro.exe' '..\..\tests\roadfighter_skid_test.tyro' '--modulepath=.' '--console' '--exit:20' 2>&1 | Out-Null
+$skidCode = $LASTEXITCODE
+Pop-Location
+$skidOut = 'tests\roadfighter_skid_out.txt'
+$skidOk = ($skidCode -eq 0) -and (Test-Path $skidOut) -and
+          ((Get-Content $skidOut -Raw) -match 'fails=0')
+if ($skidOk) {
+    'PASS tests\roadfighter_skid_test.tyro exit=0 expected=0'
+} else {
+    'FAIL tests\roadfighter_skid_test.tyro exit=' + $skidCode + ' expected=0'
+    $failed++
+}
+Remove-Item $skidOut -ErrorAction SilentlyContinue
+
 "BANNER screenshot: bin\tyro.exe tests\roadmap02_p0_banner_test.tyro --exit:2 --screenshot:1"
 if ($failed -gt 0) { exit 1 }
 'ALL ROADMAP02 SMOKE CHECKS PASSED'

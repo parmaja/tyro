@@ -1,0 +1,144 @@
+--======================================================================
+--  roadfighter_skid_test.tyro - the spin plays the skid loop voice
+--
+--  Run from games\roadfighter, because the game loads its img/ sound/ and
+--  maps/ folders relative to the process folder:
+--    ..\..\bin\tyro.exe ..\..\tests\roadfighter_skid_test.tyro ^
+--      --modulepath=. --console --exit:20
+--
+--  The gap: sound/car_brake.ogg shipped with the game but nothing ever
+--  referenced it, so the car slid through a spin in silence. It is the
+--  original's S_carskid (game.py:355), and the original loops it while the
+--  player car is in one of the two SPIN states, resampled at 1.0 for the
+--  first 16 ticks of the spin and 1.5 after, so the screech rises as the
+--  spin drags on (player_car_object.py:357-370). It lives inside the same
+--  branch as the engine drone - state != 4, y > 0, fuel > 0 - so it starts
+--  and stops with it.
+--
+--  This checks the whole path without audio: the simulation records
+--  car.skid_on / car.skid_pitch, and the game layer turns that into a loop
+--  voice over the drone. Observable: sound.loopcount. The drone is one
+--  voice; the skid joins it during a spin and leaves when the spin ends.
+--======================================================================
+
+local RF = require("roadfighter")
+local C = require("rf_const")
+
+local out = openfile("roadfighter_skid_out.txt", "w")
+local fails = 0
+local phase = "splash"
+local splash_t = 0
+local last_ticks = -1
+local spin_ticks = 0
+
+local function check(ok, msg)
+  if ok then
+    out:write("ok   " .. msg .. "\n")
+  else
+    fails = fails + 1
+    out:write("FAIL " .. msg .. "\n")
+  end
+end
+
+local function finish()
+  out:write(string.format("fails=%d\n", fails))
+  out:close()
+  println("roadfighter_skid_test: fails=" .. fails)
+  exit(fails > 0 and 1 or 0)
+end
+
+function update(dt)
+  RF.update(dt)
+
+  local G = RF.G
+  if not G then return end
+
+  -- Let the splash finish, then jump straight to the playing state so the
+  -- test does not have to drive through the menu and countdown.
+  if phase == "splash" then
+    splash_t = splash_t + dt
+    if splash_t >= 0.9 then
+      G.state = C.PLAYING_STATE
+      G.level = 1
+      G.ticks = 0
+      phase = "start_car"
+    end
+    return
+  end
+
+  -- Wait for the level to be built, then put the car on the road at speed
+  -- so the engine drone is running before the spin.
+  if phase == "start_car" then
+    if G.ticks > last_ticks then
+      last_ticks = G.ticks
+      if G.car and G.world then
+        G.car.y = 64000
+        G.car.y_speed = -C.MAX_SPEED
+        G.car.state = C.CAR_STATE_DRIVING
+        G.car.fuel = C.MAX_FUEL
+        phase = "wait_drone"
+      end
+    end
+    return
+  end
+
+  if phase == "wait_drone" then
+    if G.ticks > last_ticks then
+      last_ticks = G.ticks
+      check(sound.loopcount == 1, "only the engine drone loops before the spin")
+      check(G.car.skid_on == false, "no skid is recorded while driving")
+      -- Force a spin the way a collision does, with a fresh timer.
+      G.car.state = C.CAR_STATE_SPIN_R
+      G.car.state_timmer = 0
+      G.car.y_speed = -C.MAX_SPEED
+      G.car.fuel = C.MAX_FUEL
+      spin_ticks = 0
+      phase = "wait_skid"
+    end
+    return
+  end
+
+  if phase == "wait_skid" then
+    if G.ticks > last_ticks then
+      last_ticks = G.ticks
+      spin_ticks = spin_ticks + 1
+      -- The simulation must record the spin as a skid, and the game layer
+      -- must have added the loop voice over the drone.
+      if spin_ticks == 1 then
+        check(G.car.skid_on == true, "the simulation records the skid while spinning")
+        check(G.car.skid_pitch == 1.0, "the skid starts at its own rate")
+        check(sound.loopcount == 2, "the skid loop joined over the drone")
+      end
+      if G.car.state ~= C.CAR_STATE_SPIN_R and G.car.state ~= C.CAR_STATE_SPIN_L then
+        -- The spin ended (fell back to driving). The skid must leave the list.
+        phase = "wait_stop"
+        spin_ticks = 0
+      end
+    end
+    return
+  end
+
+  if phase == "wait_stop" then
+    if G.ticks > last_ticks then
+      last_ticks = G.ticks
+      spin_ticks = spin_ticks + 1
+      -- The skid must be gone. The engine drone's own presence follows
+      -- engine_on, so compare against that rather than a fixed count: the
+      -- forced spin can drain the fuel, which stops the drone as well.
+      if spin_ticks == 1 then
+        check(G.car.skid_on == false, "the simulation clears the skid after the spin")
+      end
+      local expected = G.car.engine_on and 1 or 0
+      if sound.loopcount == expected or spin_ticks >= 10 then
+        check(sound.loopcount == expected,
+          "the skid loop left the list after the spin (count=" ..
+          tostring(sound.loopcount) .. " expected=" .. tostring(expected) .. ")")
+        finish()
+      end
+    end
+    return
+  end
+end
+
+function draw()
+end
