@@ -158,10 +158,11 @@ font.use(HOUSE_FONT)
 -- an empty road.
 local LEVEL = nil
 local LEVEL_ID = nil
+local LEVEL_MATCH = nil
 local level_error = nil
 
 local function ensure_level()
-  if LEVEL and LEVEL_ID == G.level then
+  if LEVEL and LEVEL_ID == G.level and LEVEL_MATCH == G.match then
     return true
   end
   local data, err = M.load(G.level)
@@ -171,6 +172,7 @@ local function ensure_level()
     return false
   end
   LEVEL, LEVEL_ID = data, G.level
+  LEVEL_MATCH = G.match
   level_error = nil
 
   -- Put the players on the road where the original does: half the strip

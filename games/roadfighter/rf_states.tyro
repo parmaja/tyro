@@ -75,6 +75,9 @@ function M.new(seed, hi)
     players = 1,
     game_mode = 0,
     level = 1,
+    -- Bumped when a match starts, so the game layer knows a replay on an
+    -- already-loaded level still needs a fresh world.
+    match = 0,
     hi = hi or 0,
     -- The horn is a held key, so the simulation records whether it is down
     -- this tick; the game layer starts the looping voice on the press and
@@ -507,6 +510,14 @@ local function step_menu(G)
         -- carry over into a new one.
         G.cars = {}
         G.car = nil
+        -- A fresh match may start on a level that was already loaded (a
+        -- replay begins at level 1 again). The game layer caches the loaded
+        -- map, so it needs a signal that this is a new match and the world
+        -- must be rebuilt rather than reused - otherwise the stale world
+        -- (with the previous match's dead player objects) survives while the
+        -- car list is empty, and the new car spawns at the origin and dies at
+        -- once. The token bumps on every match start.
+        G.match = (G.match or 0) + 1
         -- The original sets the fuel budget when it builds the game
         -- (game.py:323-345), i.e. as the match starts.
         C.apply_mode(G.game_mode, G.fuel_factor)
