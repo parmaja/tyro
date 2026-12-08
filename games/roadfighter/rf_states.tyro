@@ -1027,6 +1027,17 @@ local function step_car(G, car, keys)
   end
   car.engine_on = want_engine
 
+  -- Skid audio (player_car_object.py:357-370): the original loops its
+  -- car_brake sample while the car is spinning (states 5 and 6), resampled at
+  -- 1.0 for the first 16 ticks and 1.5 after, so the screech rises as the
+  -- spin drags on. Recorded here as a value, like the engine drone: the game
+  -- layer owns the loop voice.
+  local want_skid = want_engine
+                    and (car.state == C.CAR_STATE_SPIN_R
+                         or car.state == C.CAR_STATE_SPIN_L)
+  car.skid_on = want_skid
+  car.skid_pitch = (car.state_timmer < 16) and 1.0 or 1.5
+
   -- Speed clamps, then the 8.8 fixed point carry (player_car_object.py:318-326,
   -- object.py:84-100).
   if car.y_speed > -C.MIN_SPEED then

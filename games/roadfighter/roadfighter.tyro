@@ -890,6 +890,7 @@ local SOUND_FILES = {
   horn      = "sound/horn.ogg",
   menumove  = "sound/menu_move.wav",
   menuselect = "sound/menu_select.ogg",
+  brake     = "sound/car_brake.ogg",
 }
 
 -- ---- Horn audio ------------------------------------------------------
@@ -919,6 +920,35 @@ local function update_horn_audio()
     horn_on = false
     sound.loopStop(horn_h)
     horn_h = 0
+  end
+end
+
+-- ---- Skid audio ------------------------------------------------------
+-- While the car spins (the two SPIN states) the original loops its
+-- car_brake sample, resampled at 1.0 for the first 16 ticks and 1.5 after
+-- (player_car_object.py:357-370). rf_states records car.skid_on and
+-- car.skid_pitch; this owns the loop voice, so the screech plays over the
+-- engine drone and stops when the spin ends. Same data-driven split as the
+-- drone and horn.
+local SKID_VOLUME = 1.0
+local skid_on = false
+local skid_h = 0
+
+local function update_skid_audio()
+  local car = G.car
+  local want = car ~= nil and car.skid_on == true
+               and G.state == C.PLAYING_STATE
+  if want and not skid_on then
+    skid_on = true
+    skid_h = sound.loopAdd(SOUND_FILES.brake, SKID_VOLUME)
+    sound.loopPitch(skid_h, car.skid_pitch or 1.0)
+  elseif want and skid_on then
+    -- The rate rises once the spin passes 16 ticks; retune the live voice.
+    sound.loopPitch(skid_h, car.skid_pitch or 1.0)
+  elseif not want and skid_on then
+    skid_on = false
+    sound.loopStop(skid_h)
+    skid_h = 0
   end
 end
 
@@ -1137,6 +1167,7 @@ function update(dt)
 
   update_engine_audio()
   update_horn_audio()
+  update_skid_audio()
   drain_sounds()
   drain_music()
 

@@ -118,6 +118,15 @@ removes just that voice — so the horn plays over the engine drone instead of
 replacing it. The menu blips `sound/menu_move.wav` whenever the selected item
 actually changes, silent at the ends of the list, matching the original.
 
+The skid is the original's `sound/car_brake.ogg` (its `S_carskid`). While the
+car spins — the two SPIN states — `rf_states` records `car.skid_on` and
+`car.skid_pitch`, and `roadfighter.tyro` runs it as a third loop voice over the
+drone. The original resamples the sample at 1.0 for the first 16 ticks of the
+spin and 1.5 after (player_car_object.py:357-370), so the screech rises as the
+spin drags on; the port retunes the live voice with `sound.loopPitch`. That is
+why `car_brake.ogg` is heard as the car slides out of a collision rather than
+on a plain brake key — the original has no brake sound.
+
 ## Files
 
 | File | What is in it |
