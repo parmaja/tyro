@@ -997,6 +997,10 @@ type
 
   TLuaScript = class(TTyroScript)
   private
+    //Registry ref of the chunk compiled on the main thread by Prepare. The
+    //worker runs this exact chunk, so a syntax error is reported before the
+    //thread starts; the ref is released after the run (or in Destroy).
+    FCompiledRef: Integer;
   protected
     Lua: TLua;
 
@@ -1205,6 +1209,12 @@ type
     destructor Destroy; override;
     procedure Stop; override;
     function RunLine(const ALine: string; out AOutput: string): Boolean; override;
+    //Compile the top-level chunk on the main thread (syntax check); the worker
+    //runs the compiled ref. init() is detected after the chunk returns and is
+    //run on the main thread with the world switched off.
+    function Prepare: Boolean; override;
+    function HasInit: Boolean; override;
+    procedure RunInit; override;
     //Engine-driven mode: the top-level chunk returned normally and exposed
     //update()/draw() globals. The engine calls these on the main thread each frame.
     function HasEngineCallbacks: Boolean; override;
@@ -3162,12 +3172,20 @@ begin
   Lua.State.RegisterMeta('__newindex', __global_setter);
   Lua.State.SetMetaTable(-2); //globals.metatable = meta -> [globals]
   Lua.State.Pop(1); //[]
+  FCompiledRef := LUA_NOREF;
 end;
 
 destructor TLuaScript.Destroy;
 var
   aFile: TLuaFile;
 begin
+  //The compiled top-level chunk is owned by this state: release its registry
+  //slot before the state closes (Prepare normally releases it after Run).
+  if (Lua.State <> nil) and (FCompiledRef <> LUA_NOREF) then
+  begin
+    luaL_unref(Lua.State, LUA_REGISTRYINDEX, FCompiledRef);
+    FCompiledRef := LUA_NOREF;
+  end;
   // Lua holds light-userdata/method pointers to these facade objects, so close
   // the state before releasing them. Lua.Close is a no-op when State is nil.
   Lua.Close;
@@ -3291,9 +3309,70 @@ begin
     Engine.ReportScriptError(S);
 end;
 
+//Compile the whole script on the main thread, before the worker exists. The
+//chunk lives in the registry and the worker executes that same ref, so the run
+//no longer starts a thread just to discover a syntax error on line 1.
+function TLuaScript.Prepare: Boolean;
+var
+  S, Msg: UTF8String;
+begin
+  Result := True;
+  FLastError := '';
+  if Lua.State = nil then
+    Exit(False);
+  if FCompiledRef <> LUA_NOREF then
+  begin
+    luaL_unref(Lua.State, LUA_REGISTRYINDEX, FCompiledRef);
+    FCompiledRef := LUA_NOREF;
+  end;
+  S := UTF8String(Source.Text);
+  //Same chunk name RunString uses, so line numbers keep the '@tyro_script:'
+  //shape the editor's error parser expects.
+  if luaL_loadbuffer(Lua.State, PUTF8Char(S), Length(S), '@tyro_script') <> LUA_OK then
+  begin
+    if Lua.State.IsString(-1) then
+      Msg := lua_tostring(Lua.State, -1)
+    else
+      Msg := '(syntax error)';
+    Lua.State.Pop(1);
+    FLastError := string(Msg);
+    Result := False;
+  end
+  else
+    FCompiledRef := luaL_ref(Lua.State, LUA_REGISTRYINDEX);
+end;
+
+//True when the script exposes the optional init() setup hook. Checked on the
+//main thread after the top-level chunk returned, before the callback loop.
+function TLuaScript.HasInit: Boolean;
+begin
+  Result := (Lua.State <> nil) and Lua.State.FunctionExists('init');
+end;
+
+//Run init() on the main thread. The engine switched the world off first, so
+//anything init draws is hidden and the script owns the loading splash; it turns
+//world.enable back on when its first playable frame is ready.
+procedure TLuaScript.RunInit;
+begin
+  if Lua.State = nil then
+    Exit;
+  BeginCallbackWatch(Lua.State);
+  try
+    CallGlobal('init', 0);
+  finally
+    EndCallbackWatch(Lua.State);
+    if GCallbackTimedOut then
+    begin
+      DoError('init() took too long - possible infinite loop; stopping the run');
+      Stop;
+    end;
+  end;
+end;
+
 procedure TLuaScript.Run;
 var
   Msg: string;
+  Ok: Boolean;
 begin
   // A stopped script object may be run again from the interactive console.
   if Lua.State = nil then
@@ -3305,7 +3384,21 @@ begin
   FLastError := '';
   //WriteLn('Run Script');
   //Sleep(1000);
-  if not Lua.State.RunString(Source.Text, Msg) then
+  if FCompiledRef <> LUA_NOREF then
+  begin
+    try
+      Ok := Lua.State.Run(FCompiledRef, Msg);
+    finally
+      luaL_unref(Lua.State, LUA_REGISTRYINDEX, FCompiledRef);
+      FCompiledRef := LUA_NOREF;
+    end;
+    if not Ok then
+    begin
+      FLastError := Msg;
+      DoError(Msg);
+    end;
+  end
+  else if not Lua.State.RunString(Source.Text, Msg) then
   begin
     FLastError := Msg;
     DoError(Msg);

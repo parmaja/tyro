@@ -2,7 +2,9 @@
 
 [<< Tyro docs index](README.md)
 
-Script source runs on a **worker thread**, never on the render/main thread.
+The script's top-level chunk runs on a **worker thread**, never on the render/
+main thread. The optional `init()` setup hook and the engine-driven
+`update()`/`draw()` callbacks run on the main thread after that chunk returns.
 Every RayLib call and every control/console/audio mutation a script makes is
 packaged as a queue object (`TQueueObject`) and dispatched back to the main
 thread, where the main loop drains the queue (`Main.Queue`) once per frame.
@@ -16,6 +18,9 @@ thread, where the main loop drains the queue (`Main.Queue`) once per frame.
   (also triggered by `--exit`/window close) cancels a pending queue wait,
   signals blocked `console.read()`, then pumps `CheckSynchronize` until the
   thread has actually finished before `WaitFor` and disposal.
+- **Compile, then run.** The whole source is compiled on the main thread before
+  the worker exists (`TTyroScript.Prepare`). A syntax error is reported there
+  and no thread is started; the worker then executes that compiled chunk.
 - **Frame hand-off (`update`/`draw`).** When the main chunk returns *normally*
   and its globals define `update` and/or `draw`, the finished worker's
   `lua_State` is kept alive and those callbacks are driven once per frame on the
@@ -23,6 +28,11 @@ thread, where the main loop drains the queue (`Main.Queue`) once per frame.
   no callbacks, or a chunk that never returns — the worker closes the state as
   usual. A later `Stop`/new run releases a handed-off state (see
   [docs/engine-loop.md](engine-loop.md)).
+- **`init()` on the main thread.** If the finished script defines a global
+  `init`, the engine turns the world off and runs `init()` once on the main
+  thread before the callback loop. Like the callbacks, it runs after the worker
+  is done, so the two never race; the script turns `world.enable` back on when
+  it is ready.
 - **Queue admission.** A stopped/inactive script rejects new asynchronous work
   (the request is freed immediately instead). Right after the worker exits the
   engine cancels and clears any stale queue entries so they cannot leak into a

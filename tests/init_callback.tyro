@@ -1,0 +1,45 @@
+--======================================================================
+--  init_callback.tyro - the optional init() setup hook
+--======================================================================
+--  The engine runs init() on the main thread after the top-level chunk and
+--  before the first update()/draw(), with the world switched off. Inside
+--  init the world must already be dark; the script turns it back on when it
+--  is ready. A splash banner would ride the screen canvas while it is off.
+--
+--  Run:  bin\tyro.exe tests\init_callback.tyro --exit:5
+--  Then: type tests\init_callback_out.txt
+--  Expected lines: init world=false, init, then update/draw pairs, then done.
+--======================================================================
+
+window.show(320, 240)
+world.backcolor = colors.black
+
+local out = openfile("init_callback_out.txt", "w")
+if not out then
+  println("no out file")
+  exit()
+end
+
+frame = 0
+
+function init()
+  -- the engine switched the world off before calling us: a loading screen
+  -- painted here would be the only thing on the window
+  out:write("init world=" .. tostring(world.enable) .. "\n")
+  world.enable = true
+  out:write("init\n")
+end
+
+function update(dt)
+  frame = frame + 1
+  out:write("update " .. frame .. "\n")
+end
+
+function draw()
+  out:write("draw " .. frame .. "\n")
+  if frame >= 3 then
+    out:write("done\n")
+    out:close()
+    exit()
+  end
+end

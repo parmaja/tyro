@@ -1,0 +1,23 @@
+--======================================================================
+--  init_error.tyro - an error in init() stops the run
+--======================================================================
+--  The engine reports the failure and disposes the script instead of handing
+--  it to the update()/draw() loop.
+--
+--  Run:  bin\tyro.exe tests\init_error.tyro --exit:5
+--  Expected: "init exploded" is reported and the process exits non-zero.
+--======================================================================
+
+window.show(320, 240)
+
+function init()
+  error("init exploded")
+end
+
+function update(dt)
+  println("update must not run")
+end
+
+function draw()
+  println("draw must not run")
+end

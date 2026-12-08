@@ -439,6 +439,9 @@ end
 local state
 local travel                -- total distance flown (drives the scroll)
 local score, hi, lives, wave
+-- init() runs with the world off; this beat keeps the loading card on the
+-- glass while boot()'s meshes and sprites land.
+local boot_timer = 0
 local player                -- { x, y, z, cool, weapon, roll, pitch }
 local invuln, dyingTimer
 local pbullets, ebullets, enemies, blasts, clouds, islands, powerups
@@ -1520,6 +1523,14 @@ end
 -- composites above everything - wipe it first, it remembers the previous
 -- frame.
 function draw()
+  -- Boot splash: the world is still off, so only the screen glass shows.
+  if boot_timer > 0 then
+    screen.clear('black')
+    center_text('JET 2026', H / 2 - 34, colors.aqua)
+    center_text('LOADING', H / 2 - 8, colors.white)
+    return
+  end
+
   draw_sea()
   draw_powerups()
   draw_bombs()
@@ -1595,22 +1606,25 @@ local function boot()
   playerJet:hide()
 end
 
--- Splash: boot() below loads the meshes, the warship sprites and the sea
--- shader, and the engine keeps draining the queue while they do. With
--- world.enable = false nothing of the world reaches the window - only the
--- screen canvas - so this LOADING line rides a black screen until the last
--- asset has landed, then the world wakes and the ready panel takes over.
-world.enable = false
-screen.clear('black')
-center_text('LOADING', H / 2 - 8, colors.white)
-boot()
-world.enable = true
+-- init(): the engine runs this on the main thread after the top-level chunk,
+-- with the world switched off (world.enable is false here). Build the whole
+-- scene - meshes, warships, sea shader, clouds, islands - then leave the
+-- loading card up for a beat while the queue drains. update() wakes the world.
+function init()
+  screen.clear('black')
+  center_text('JET 2026', H / 2 - 34, colors.aqua)
+  center_text('LOADING', H / 2 - 8, colors.white)
+  boot()
+  boot_timer = 0.8
+end
 
 -- Test hook: when the global JET2026_TEST is set, this file was pulled in via
--- require() from a test harness instead of run as the game. Export a small API
--- so the harness can drive the simulation frame by frame; the update/draw
--- engine callbacks are then left to the harness itself.
+-- require() from a test harness instead of run as the game. A require() never
+-- triggers init(), so boot the scene here; then export a small API so the
+-- harness can drive the simulation frame by frame. The update/draw engine
+-- callbacks are left to the harness itself.
 if JET2026_TEST then
+  boot()
   return {
     start        = reset,
     frame        = simulate,
@@ -1682,6 +1696,17 @@ end
 function update(dt)
   if dt <= 0 then dt = 1 / 60 end
   if dt > 0.06 then dt = 0.06 end
+
+  -- Boot splash: init() built the scene with the world off. Hold the loading
+  -- card until boot_timer expires, then the ready panel can take over.
+  if boot_timer > 0 then
+    boot_timer = boot_timer - dt
+    if boot_timer <= 0 then
+      boot_timer = 0
+      world.enable = true
+    end
+    return
+  end
 
   -- the queued sea.frag had its chance to compile: decide once, then rest.
   if seaProbe > 0 then

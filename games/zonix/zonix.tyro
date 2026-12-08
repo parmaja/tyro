@@ -59,6 +59,9 @@ local highscore = hi_load("zonix.hi", 10000)
 local claimed_pct = 0.0
 local time_left = 90.0
 local state_timer = 0.0
+-- init() runs with the world off; this short boot beat keeps the loading
+-- splash on screen while the queued sprite atlases land.
+local boot_timer = 0.0
 
 -- Grid & Trail State
 local grid = D.create_grid()
@@ -105,41 +108,6 @@ local function make_sprite(name, file)
   end
   return sp
 end
-
--- Initialize Engine sprites
-player = make_sprite("player", "img/cutter.sprite")
-if player then
-  player.layer = 25
-  player.hide()
-end
-
-sp_fuse = make_sprite("fuse", "img/fuse.sprite")
-if sp_fuse then
-  sp_fuse.layer = 28
-  sp_fuse.hide()
-end
-
-sp_powerup = make_sprite("powerup", "img/powerups.sprite")
-if sp_powerup then
-  sp_powerup.layer = 15
-  sp_powerup.hide()
-end
-
-for i = 1, 8 do
-  local b = make_sprite("boom" .. i, "img/boom.sprite")
-  if b then
-    b.layer = 30
-    boom_pool[#boom_pool + 1] = {sp = b, active = false, life = 0}
-  end
-end
-
--- Initialize Title Showcase sprites
-showcase_cutter = make_sprite("sc_cutter", "img/cutter.sprite")
-showcase_orb = make_sprite("sc_orb", "img/orb.sprite")
-showcase_fast = make_sprite("sc_fast", "img/fast_orb.sprite")
-showcase_boss = make_sprite("sc_boss", "img/boss_core.sprite")
-showcase_spark = make_sprite("sc_spark", "img/spark.sprite")
-showcase_powerup = make_sprite("sc_powerup", "img/powerups.sprite")
 
 local function show_title_sprites()
   if showcase_cutter then
@@ -201,8 +169,7 @@ local function hide_title_sprites()
   if showcase_powerup then showcase_powerup.hide() end
 end
 
--- Show title sprites initially
-show_title_sprites()
+-- Title sprites are created and shown by init() once the engine hands over.
 
 -- Spawn a localized explosion
 local function spawn_boom(x, y)
@@ -603,6 +570,18 @@ end
 -- Update Loop: Input & Simulation
 function update(dt)
   dt = math.min(dt, 0.05) -- clamp dt for stability
+
+  -- Boot splash: init() loaded the atlases with the world off. Hold the
+  -- loading card until they have landed, then wake the world.
+  if boot_timer > 0 then
+    boot_timer = boot_timer - dt
+    if boot_timer <= 0 then
+      boot_timer = 0
+      world.enable = true
+    end
+    return
+  end
+
   trail_pulse = trail_pulse + dt * 8.0
 
   -- Global Toggles
@@ -1005,6 +984,17 @@ end
 
 -- Draw Loop: Playfield World (shakes with sprites), Screen HUD (fixed glass)
 function draw()
+  -- Boot splash: the world is still off, so only the screen glass shows.
+  if boot_timer > 0 then
+    screen.clear('black')
+    screen.color = colors.aqua
+    screen.text((W - textwidth("Z O N I X")) / 2, H / 2 - 44, "Z O N I X")
+    screen.color = colors.white
+    screen.text((W - textwidth("LOADING QUANTUM GRID ...")) / 2, H / 2 + 6,
+                "LOADING QUANTUM GRID ...")
+    return
+  end
+
   local cfg = D.LEVELS[level] or D.LEVELS[#D.LEVELS]
 
   -- The screen glass remembers last frame's paint: wipe it blank every frame
@@ -1214,4 +1204,53 @@ function draw()
     screen.alpha = 255
     center_text(H / 2 - 10, "PAUSED - PRESS P TO RESUME", colors.yellow)
   end
+end
+
+-- ---------------------------------------------------------------------
+-- init(): one-time setup, run by the engine on the main thread with the
+-- world switched off (world.enable is false here). Everything that builds
+-- the scene belongs here, so the first presented frame is the loading card
+-- and not a half-loaded title screen. update() wakes the world once the
+-- boot_timer above has given the queued atlases a moment to land.
+-- ---------------------------------------------------------------------
+function init()
+  -- Gameplay sprites
+  player = make_sprite("player", "img/cutter.sprite")
+  if player then
+    player.layer = 25
+    player.hide()
+  end
+
+  sp_fuse = make_sprite("fuse", "img/fuse.sprite")
+  if sp_fuse then
+    sp_fuse.layer = 28
+    sp_fuse.hide()
+  end
+
+  sp_powerup = make_sprite("powerup", "img/powerups.sprite")
+  if sp_powerup then
+    sp_powerup.layer = 15
+    sp_powerup.hide()
+  end
+
+  for i = 1, 8 do
+    local b = make_sprite("boom" .. i, "img/boom.sprite")
+    if b then
+      b.layer = 30
+      boom_pool[#boom_pool + 1] = {sp = b, active = false, life = 0}
+    end
+  end
+
+  -- Title showcase sprites
+  showcase_cutter = make_sprite("sc_cutter", "img/cutter.sprite")
+  showcase_orb = make_sprite("sc_orb", "img/orb.sprite")
+  showcase_fast = make_sprite("sc_fast", "img/fast_orb.sprite")
+  showcase_boss = make_sprite("sc_boss", "img/boss_core.sprite")
+  showcase_spark = make_sprite("sc_spark", "img/spark.sprite")
+  showcase_powerup = make_sprite("sc_powerup", "img/powerups.sprite")
+  show_title_sprites()
+
+  -- Keep the loading card up for a moment while the queue drains.
+  screen.clear('black')
+  boot_timer = 0.8
 end

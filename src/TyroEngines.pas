@@ -2315,6 +2315,31 @@ begin
     FPendingDispose := True;
     Exit;
   end;
+  //init() is the script's one-time setup hook, run on the main thread after the
+  //top-level chunk and before the first update()/draw(). The world is switched
+  //off around it so a half-built scene is never presented; the script turns it
+  //back on (world.enable = true) when its loading screen or level is ready.
+  //A script that already called exit() at top level is stopping, not booting.
+  if AScript.HasInit and (not AScript.Stopped) then
+  begin
+    if World <> nil then
+      World.Enabled := False;
+    AScript.RunInit;
+    if AScript.LastError <> '' then
+    begin
+      Include(FScriptState, ssFailed);
+      ReportScriptError(AScript.LastError);
+      FPendingDispose := True;
+      Exit;
+    end;
+    //init() itself may have called exit(): do not hand a stopped run to the
+    //callback loop just because its update()/draw() globals exist.
+    if AScript.Stopped then
+    begin
+      FPendingDispose := True;
+      Exit;
+    end;
+  end;
   if AScript.HasEngineCallbacks then
   begin
     //Active is already False (the top-level chunk returned); Handoff keeps the
@@ -3783,6 +3808,20 @@ begin
   if (aScriptType <> nil) then
   begin
     aScript := aScriptType.ScriptClass.Create(ScriptSource);
+    //Compile on the main thread before the worker exists: a syntax error is
+    //reported here, in the source view, and no thread is started just to die.
+    if not aScript.Prepare then
+    begin
+      //No worker will reach DoError, so mirror the console line it would have
+      //printed for a failed chunk.
+      if IsConsole then
+        WriteLn(aScript.LastError);
+      ReportScriptError(aScript.LastError);
+      Include(FScriptState, ssStarted);
+      Include(FScriptState, ssFinished);
+      aScript.Free;
+      Exit;
+    end;
     {$ifdef diagnose}
     //Fresh enqueue-gap measurement for this run (queue.maxgap/lastgap).
     TInterlocked.Exchange(FQueueGapStamp, 0);

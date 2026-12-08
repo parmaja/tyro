@@ -1,0 +1,2 @@
+init world=false
+exit

@@ -1535,16 +1535,16 @@ function draw()
   end
 end
 
--- Boot: the first init_floor loads the tilemap and the whole sprite pool for
--- sector B-1, and the engine keeps draining the queue while it does. With
--- world.enable = false nothing of the world reaches the window - only the
--- screen canvas - so this LOADING line rides a black screen until the last
--- asset has landed, then the world wakes.
-world.enable = false
-screen.clear('black')
-screen.color = colors.aqua
-screen.text(W / 2 - 130, H / 2 - 34, "M A Z E   R O G U E")
-screen.color = colors.yellow
-screen.text(W / 2 - 100, H / 2 + 4, "LOADING SECTOR B-1 ...")
-init_floor(1)
-world.enable = true
+-- Boot: init() runs on the main thread with the world already switched off.
+-- The tilemap, every sprite pool and the torch shader are requested here, so
+-- the sector splash below is the only thing on the glass until the engine has
+-- drained the queue and the splash timer wakes the world.
+function init()
+  screen.clear('black')
+  screen.color = colors.aqua
+  screen.text(W / 2 - 130, H / 2 - 34, "M A Z E   R O G U E")
+  screen.color = colors.yellow
+  screen.text(W / 2 - 100, H / 2 + 4, "LOADING SECTOR B-1 ...")
+  init_floor(1)
+  start_sector_splash()
+end

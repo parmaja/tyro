@@ -49,7 +49,10 @@ end
 
 `update` and `draw` must be **globals** — do not write `local function update`.
 See [the engine loop](engine-loop.md) for how the callbacks are called and for
-`enter()` / `leave()` grouping.
+`enter()` / `leave()` grouping. A game that loads assets or shows a loading
+splash can put that setup in an optional global `init()`; it runs on the main
+thread before the first frame (see
+[One-time setup](engine-loop.md#one-time-setup-init)).
 
 ## Command line
 

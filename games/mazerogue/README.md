@@ -31,7 +31,7 @@ Deploy as a heavily armored cyberpunk commando into deep, procedurally generated
   - Tunable in code: `D.LIGHT_RADIUS` (base radius), `D.LIGHT_SHRINK` (tighter each sector), `D.LIGHT_MIN_RADIUS`, `D.DARK_STRENGTH`.
 - **Icon HUD**: The top bar carries the bomb ammo and the security key as artwork (`img/grenade.png`, `img/pickup_key.png`) painted straight onto the glass with `screen.image` instead of the `GRENADES:` / `KEY:` words, so the numbers get the room. Being `screen` ink the icons sit above the maze, ignore the torch shader and the camera shake, and the key icon dims to grey until the key is found (`OPEN` / `LOCK`).
 - **Radar Uplink Lost Deeper**: The mini-map only works up to sector B-2 (`D.RADAR_MAX_FLOOR`); from B-3 onward you must find the exit on your own.
-- **Sector Loading Splash**: Boot and stair-descend show a screen-layer "ENTERING SECTOR" banner while `world.enable = false` keeps the world dark until the new sector's assets are ready (same trick as Jet2026).
+- **Sector Loading Splash**: Boot and stair-descend show a screen-layer "ENTERING SECTOR" banner while `world.enable = false` keeps the world dark until the new sector's assets are ready (same trick as Jet2026). The one-time boot scene is built in the global `init()` hook, which the engine runs on the main thread with the world already off; the splash timer wakes the world after the queued tilemap and sprites have landed.
 - **Destructibles & Chain Reactions**:
   - **Explosive Barrels**: Red pressurized drums that detonate when shot or caught in blast radiuses, triggering chain reactions.
   - **Supply Crates**: Breakable containers storing health packs, grenade bandoliers, and gems.

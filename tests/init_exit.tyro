@@ -1,0 +1,36 @@
+--======================================================================
+--  init_exit.tyro - exit() inside init() ends the run
+--======================================================================
+--  init() may decide the game cannot start (missing assets, a failed probe)
+--  and call exit(). The engine must not hand the stopped script to the
+--  update()/draw() loop afterwards.
+--
+--  Run:  bin\tyro.exe tests\init_exit.tyro --exit:5
+--  Then: type tests\init_exit_out.txt
+--  Expected: init world=false, exit - and no update/draw lines.
+--======================================================================
+
+window.show(320, 240)
+world.backcolor = colors.black
+
+local out = openfile("init_exit_out.txt", "w")
+if not out then
+  println("no out file")
+  exit()
+end
+
+function init()
+  out:write("init world=" .. tostring(world.enable) .. "\n")
+  world.enable = true
+  out:write("exit\n")
+  out:close()
+  exit()
+end
+
+function update(dt)
+  println("update must not run")
+end
+
+function draw()
+  println("draw must not run")
+end

@@ -91,6 +91,11 @@ immediately and calls `fn(answer)` on a later frame. Details in
 a clean window. `game.difficulty(1..10)` stores `game.level` and nudges
 `world.timescale`; see [`docs/scenes.md`](../docs/scenes.md) for scene switching.
 
+A game that loads assets or shows a loading splash can define a global `init()`:
+the engine runs it once on the main thread before the first `update()`, with the
+world switched off, and the script turns `world.enable` back on when it is
+ready. See [the engine loop](../docs/engine-loop.md#one-time-setup-init).
+
 ## sound.muted - the one silence switch
 
 `sound.muted = true` (a MUTE key, an options menu) and every following play

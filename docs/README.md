@@ -36,7 +36,7 @@ sounds, and the physics.
 | [Cameras](cameras.md) | the free 3D camera and the 2D camera |
 | [Shader effects & screen shake](effects.md) | built-in shader presets, custom shaders, `shake.*` |
 | [Controls](controls.md) | in-window buttons, labels, checkboxes, edits, lists, images |
-| [Timing](timing.md) | `update`/`draw`, `after`/`every`, `tween`, `on`/`emit`, `collision.joint`, `save`/`load`, `enter`/`leave`, `queue.*` |
+| [Timing](timing.md) | `init()`, `update`/`draw`, `after`/`every`, `tween`, `on`/`emit`, `collision.joint`, `save`/`load`, `enter`/`leave`, `queue.*` |
 | [Examples](examples.md) | what to read in `demos/` |
 | [Threading & lifecycle](threading.md) | the script thread, the queue, how objects die |
 

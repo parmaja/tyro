@@ -1,0 +1,43 @@
+--======================================================================
+--  init_defines_callbacks.tyro - init() may define update()/draw()
+--======================================================================
+--  The engine looks for the frame callbacks only after init() returned, so a
+--  script can create them inside the hook. The world starts off and init()
+--  turns it back on.
+--
+--  Run:  bin\tyro.exe tests\init_defines_callbacks.tyro --exit:5
+--  Then: type tests\init_defines_callbacks_out.txt
+--  Expected: init world=false, init, update/draw pairs, done.
+--======================================================================
+
+window.show(320, 240)
+world.backcolor = colors.black
+
+local out = openfile("init_defines_callbacks_out.txt", "w")
+if not out then
+  println("no out file")
+  exit()
+end
+
+local frame = 0
+
+function init()
+  out:write("init world=" .. tostring(world.enable) .. "\n")
+  world.enable = true
+
+  function update(dt)
+    frame = frame + 1
+    out:write("update " .. frame .. "\n")
+  end
+
+  function draw()
+    out:write("draw " .. frame .. "\n")
+    if frame >= 2 then
+      out:write("done\n")
+      out:close()
+      exit()
+    end
+  end
+
+  out:write("init\n")
+end

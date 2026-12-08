@@ -27,9 +27,15 @@ input).
 
 ## How it decides
 
-- The main chunk runs on the worker thread (`TTyroScriptThread`) as usual. When
-  it **returns normally**, the worker queues `TTyroEngine.OnScriptFinished` on
-  the main thread (`TThread.Queue`) and stops touching Lua.
+- The **whole source is compiled on the main thread first** (`Prepare`). The
+  compiled chunk is then executed by the worker (`TTyroScriptThread`), so a
+  syntax error is reported in the source view before any thread is started.
+- When the chunk **returns normally**, the worker queues
+  `TTyroEngine.OnScriptFinished` on the main thread (`TThread.Queue`) and stops
+  touching Lua.
+- After the hand-off, if the globals define `init`, the engine switches the
+  world off and calls `init()` on the **main thread** once, before the first
+  `update()`/`draw()` (see [One-time setup](#one-time-setup-init)).
 - The engine inspects the globals: if `update` and/or `draw` exist it keeps the
   script (and its `lua_State`) alive, sets `Handoff`, and calls the callbacks on
   the **main thread** once per frame. Otherwise it releases the worker, which
@@ -43,9 +49,55 @@ input).
 - The callbacks must be **globals**. `local function update(dt)` is not found by
   the engine, because only global names are inspected.
 
-Because only these callbacks touch the state after the hand-off — the loader
-thread stops before the engine takes over — the callbacks never race with the
+Because only `init()` and these callbacks touch the state after the hand-off —
+the loader thread stops before the engine takes over — nothing races with the
 worker.
+
+## One-time setup: `init()`
+
+A game that has to load atlases, build sprites and lay out its scene can define
+a global `init` function. When the top-level chunk returns normally, the engine
+runs `init()` **once, on the main thread**, after the worker finished and before
+the first `update()`/`draw()` call.
+
+The world is switched off first (`world.enable = false`), so anything `init()`
+queues into the world or canvas layer is hidden; only the `screen` layer is
+presented. That makes `init()` the natural place for a loading splash:
+
+```lua
+local boot = 0
+
+function init()
+    player = sprites.blob("player", 32)
+    -- ...build the rest of the scene here...
+    screen.clear("black")
+    screen.text(10, 10, "LOADING ...")
+    boot = 0.8                   -- hold the splash for a moment
+end
+
+function update(dt)
+    if boot > 0 then
+        boot = boot - dt
+        if boot <= 0 then world.enable = true end
+        return
+    end
+    -- normal gameplay
+end
+```
+
+The engine deliberately leaves the world off after `init()`: the script turns
+it back on when its first playable frame is ready. A script **without** `init()`
+is unaffected — the world is not touched and the hand-off behaves exactly as
+described above.
+
+`init()` may define `update`/`draw`, arm `after()`/`every()` timers and create
+controls. The engine checks for the callbacks *after* `init()` returns, so all
+the setup can live in the hook. If `init()` raises an error, the error is
+reported and the run stops, just like a failed top-level chunk.
+
+> `require()` does not run `init()` for the required file; only the script the
+> engine loads gets the hook. Call the required module's setup function
+> explicitly, or run its top-level code.
 
 ## Drawing in a callback
 

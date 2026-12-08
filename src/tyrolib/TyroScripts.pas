@@ -924,6 +924,18 @@ type
     //the error message when Result = False.
     function RunLine(const ALine: string; out AOutput: string): Boolean; virtual;
 
+    //Compile the source on the main thread before the worker starts. Returns
+    //False with LastError set when the source does not compile, so the run
+    //never starts a thread just to fail on its first byte. Implementations that
+    //do not compile anything return True.
+    function Prepare: Boolean; virtual;
+    //True when the script defines the optional init() setup function. The
+    //engine calls Prepare, starts the worker, and (after the top-level chunk
+    //returned) runs init() on the main thread before update()/draw().
+    function HasInit: Boolean; virtual;
+    //Run the script's init() on the main thread. The engine turns the world
+    //off before this call; the script turns it back on when it is ready.
+    procedure RunInit; virtual;
     //True when the finished script exposes engine-driven callbacks (update/
     //draw) and should be kept alive on the main thread instead of disposing its
     //state. Called on the main thread after the worker returned normally.
@@ -2715,6 +2727,20 @@ function TTyroScript.RunLine(const ALine: string; out AOutput: string): Boolean;
 begin
   Result := False;
   AOutput := '';
+end;
+
+function TTyroScript.Prepare: Boolean;
+begin
+  Result := True;
+end;
+
+function TTyroScript.HasInit: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TTyroScript.RunInit;
+begin
 end;
 
 function TTyroScript.HasEngineCallbacks: Boolean;

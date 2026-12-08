@@ -79,7 +79,10 @@ fixed screen glass, so no island (or hull) can ever swallow one.
 - `jet2026.tyro`: The whole game — state machine (ready/play/pause/dying/
   over), wave scheduler, enemy AI, bullets, power-ups, world renderer, and
   a `JET2026_TEST` hook that exports its internals when the file is pulled
-  in via `require()` from a test harness.
+  in via `require()` from a test harness. The one-time scene build lives in
+  `init()`, which the engine runs on the main thread with the world off; a
+  short `boot_timer` keeps the loading card up until the meshes and shader
+  have landed, then `update()` wakes the world.
 - `jet.glb`: The player's 3D mesh (binary glTF).
 - `enemy.glb`: The squadron's 3D mesh (binary glTF) — fighters and bomber
   alike, flown in its own paint and scaled up for the bomber.

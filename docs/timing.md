@@ -73,6 +73,42 @@ A script that armed an `after()`/`every()` timer counts as a scene too: a
 pending timer keeps the engine driving the frame even with no `update()` or
 `draw()` defined, so `after(3000, exit)` alone is a whole (three second) run.
 
+### Boot before the first frame: `init()`
+
+Building the scene — loading atlases, creating sprites, filling a tilemap —
+belongs in an optional global `init()` function. The engine compiles the script
+on the main thread, runs the top-level chunk on the worker, and when the chunk
+returns it runs `init()` **once on the main thread** before the first
+`update(dt)`.
+
+The world is switched off for `init()`, so only the `screen` layer is visible
+while it runs (the world and canvas layers are skipped). Use that for a loading
+splash, then wake the world when the scene (and the queue) is ready:
+
+```lua
+local boot = 0
+
+function init()
+    sprites.blob("player", 32)
+    screen.clear("black")
+    screen.text(10, 10, "LOADING ...")
+    boot = 0.8
+end
+
+function update(dt)
+    if boot > 0 then
+        boot = boot - dt
+        if boot <= 0 then world.enable = true end
+        return
+    end
+    -- gameplay...
+end
+```
+
+Without an `init()` the world is untouched and everything works as before.
+`require()` does not run an `init()` for the required file. Details in
+[the engine loop](engine-loop.md#one-time-setup-init).
+
 ### Changing the frame rate: `window.fps`
 
 The target rate comes from `fps=` in `tyro.conf`; a script can override it at

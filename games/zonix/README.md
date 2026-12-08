@@ -68,6 +68,8 @@ Each level features unique target thresholds, enemy compositions, speeds, and cu
 
 ## Engine Features & Architecture
 
+- **`init()` Boot Splash**:
+  - The one-time scene build (player, fuses, power-ups, title sprites) lives in the global `init()` hook. The engine compiles the script on the main thread, runs the top-level chunk on the worker, then calls `init()` on the main thread with `world.enable = false`; a short `boot_timer` keeps the loading card on the screen layer until the queued atlases land, and `update()` wakes the world.
 - **Dedicated Per-Sprite GPU Shader**:
   - `orb_glow.frag`: Dedicated per-sprite neon glow shader applied directly to quantum enemies (`sprite.shader = "orb_glow.frag"` or built-in `sprite.shader = "glow"`). Features 8-tap radial aura scattering, dynamic electric energy pulse, and core intensity boost.
 - **Per-Sprite Shader Engine Support**:
