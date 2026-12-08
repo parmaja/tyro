@@ -331,14 +331,23 @@ end
 --   two players   (dx/2 - 30, ...) and (dx/2 + 14, ...), side by side
 --
 -- Player 2 drives car2.png, which is the same strip in the other sheet.
--- This is idempotent: calling it again for a level already placed keeps the
--- cars where they are, so the game layer can call it on every level change.
+-- Existing cars are kept - their score and fuel carry into the new level - but
+-- they are moved back to the start line. That reposition is the point: a car
+-- left where the previous level's finish put it sits past the line (y < -32),
+-- so the new level would look already complete on its first tick and advance
+-- again, cascading through every level without being played.
 function M.place_players(G, L, n)
   n = n or G.players or 1
   G.players = n
   local x1 = (L.dx // 2) - 30
   local y = L.dy - 128
   if #G.cars >= n and G.cars[1].slot then
+    for i = 1, #G.cars do
+      local car = G.cars[i]
+      car.x = (i == 2) and ((L.dx // 2) + 14) or x1
+      car.y = y
+      car.draw_x, car.draw_y = car.x, car.y
+    end
     G.car = G.cars[1]
     return G.cars
   end
