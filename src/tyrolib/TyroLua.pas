@@ -997,10 +997,10 @@ type
 
   TLuaScript = class(TTyroScript)
   private
-    //Registry ref of the chunk compiled on the main thread by Prepare. The
-    //worker runs this exact chunk, so a syntax error is reported before the
-    //thread starts; the ref is released after the run (or in Destroy).
-    FCompiledRef: Integer;
+    //Registry chunk compiled on the main thread by Prepare. The worker runs
+    //this exact chunk, so a syntax error is reported before the thread starts;
+    //the chunk is unloaded after the run (or in Destroy).
+    FCompiledRef: TLuaChunk;
   protected
     Lua: TLua;
 
@@ -3172,7 +3172,7 @@ begin
   Lua.State.RegisterMeta('__newindex', __global_setter);
   Lua.State.SetMetaTable(-2); //globals.metatable = meta -> [globals]
   Lua.State.Pop(1); //[]
-  FCompiledRef := LUA_NOREF;
+  FCompiledRef.Ref := LUA_NOREF;
 end;
 
 destructor TLuaScript.Destroy;
@@ -3181,11 +3181,8 @@ var
 begin
   //The compiled top-level chunk is owned by this state: release its registry
   //slot before the state closes (Prepare normally releases it after Run).
-  if (Lua.State <> nil) and (FCompiledRef <> LUA_NOREF) then
-  begin
-    Lua.State.Unref(FCompiledRef);
-    FCompiledRef := LUA_NOREF;
-  end;
+  if Lua.State <> nil then
+    Lua.State.UnloadString(FCompiledRef);
   // Lua holds light-userdata/method pointers to these facade objects, so close
   // the state before releasing them. Lua.Close is a no-op when State is nil.
   Lua.Close;
@@ -3313,24 +3310,18 @@ end;
 //chunk lives in the registry and the worker executes that same ref, so the run
 //no longer starts a thread just to discover a syntax error on line 1.
 function TLuaScript.Prepare: Boolean;
-var
-  Msg: string;
 begin
   Result := True;
   FLastError := '';
   if Lua.State = nil then
     Exit(False);
-  if FCompiledRef <> LUA_NOREF then
-  begin
-    Lua.State.Unref(FCompiledRef);
-    FCompiledRef := LUA_NOREF;
-  end;
+  Lua.State.UnloadString(FCompiledRef);
   //Same chunk name RunString uses, so line numbers keep the '@tyro_script:'
   //shape the editor's error parser expects.
-  FCompiledRef := Lua.State.LoadString(Source.Text, '@tyro_script', Msg);
-  if FCompiledRef = LUA_NOREF then
+  FCompiledRef := Lua.State.LoadString(Source.Text, '@tyro_script');
+  if FCompiledRef.Ref = LUA_NOREF then
   begin
-    FLastError := Msg;
+    FLastError := FCompiledRef.Error;
     Result := False;
   end;
 end;
@@ -3377,13 +3368,12 @@ begin
   FLastError := '';
   //WriteLn('Run Script');
   //Sleep(1000);
-  if FCompiledRef <> LUA_NOREF then
+  if FCompiledRef.Ref <> LUA_NOREF then
   begin
     try
-      Ok := Lua.State.Run(FCompiledRef, Msg);
+      Ok := Lua.State.Run(FCompiledRef.Ref, Msg);
     finally
-      Lua.State.Unref(FCompiledRef);
-      FCompiledRef := LUA_NOREF;
+      Lua.State.UnloadString(FCompiledRef);
     end;
     if not Ok then
     begin
