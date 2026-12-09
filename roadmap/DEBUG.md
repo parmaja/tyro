@@ -1,21 +1,54 @@
 # Lua Debugger (DBGp client) for Tyro
 
-Add an Xdebug/DBGp debugger to Tyro so its embedded Lua scripts can be debugged from
-miniEdit (the user's editor). Tyro plays the role of the DBGp **client / debuggee**:
+> **Status: design only — not implemented.** Neither `LuaDebugger.pas` (miniLua) nor
+> `TyroDebugger.pas` (Tyro) exists yet.
+>
+> Rewritten 2026-12-10 to match the current code layout and a new placement decision:
+> the client lives in **miniLua** so it is reusable by any project that embeds Lua.
+
+Add an Xdebug/**DBGp** debugger so Tyro's embedded Lua scripts can be debugged from
+**miniEdit** (the user's editor). Tyro plays the role of the DBGp **client / debuggee**:
 it connects to miniEdit's DBGp **listener** (port 9000) and answers commands.
+
+> **Naming:** "XDebug client" here really means a **DBGp** client. XDebug itself is
+> PHP/Zend-specific; the reusable part is the language-agnostic **DBGp wire protocol**,
+> which miniEdit already implements as the listener. We are building the *debuggee* side
+> for Lua — not porting XDebug. Because we own both ends (miniEdit + Tyro), this is
+> low-risk compared to chasing a third-party IDE.
+
+## Where the code lives (changed)
+
+**The DBGp client lives in `miniLua`, not in Tyro** (user requirement, 2026-12-10), so any
+project that embeds Lua can reuse it.
+
+- `miniLua` ships only `LuaAPI.pas` + `LuaClasses.pas` (`minilua.lpk`) and has **no sockets**.
+  So the client must be **transport-agnostic**: it speaks over an injected read/write
+  abstraction, and each host (Tyro, or another project) supplies the concrete transport.
+- Proposed: a new unit **`miniLua/LuaDebugger.pas`** plus a small package
+  **`miniLua/luadebugger.lpk`** that *requires* `minilua.lpk`. This keeps the miniLua core
+  lean and makes the debugger opt-in.
+  - *Alternative (simpler, slightly less clean):* add `LuaDebugger.pas` as a unit of the
+    existing `minilua.lpk`. **Decide before Subtask 1.**
+- **Tyro keeps only host-side glue:** a transport adapter over MiniSockets, the `IsDebug`
+  gate, engine freeze/overlay, and the quit path. **No protocol logic in Tyro.**
 
 ## Design decisions (asked & answered)
 
-- Editor: miniEdit (`D:\lab\pascal\miniEdit`), not VS Code / PhpStorm.
-- Pause behavior: **freeze the whole engine** (main raylib loop stops while Lua is
-  paused at a breakpoint), not just the Lua script thread.
+- Editor: **miniEdit** (`D:\lab\pascal\miniEdit`) — confirmed by the user. Not VS Code / PhpStorm.
+- Client location: **miniLua** (reusable); Tyro = host glue only.
+- Transport: **injectable abstraction** (miniLua has no sockets). Tyro implements it with
+  `TmnClientSocket` (minilib `MiniSockets`).
+- Pause behavior: **freeze the whole engine** (main raylib loop stops while Lua is paused at
+  a breakpoint), not just the Lua script thread.
 - Scope: full basics —
   - continue (`run`), `step_into`, `step_over`, `step_out`
   - line breakpoints: `breakpoint_set` / `breakpoint_remove`
   - `stack_get`, `context_get` (locals + globals)
   - `property_get` / `property_set` (and `property_value` used by miniEdit watches)
   - `eval`
-- Transport: minilib socket package (`MiniSockets.lpk`).
+- **Lua version: 5.5** (`LUA_RELEASE = 'Lua 5.5.1'`, per `miniLua/LuaAPI.pas` and the miniLua
+  README). *(An earlier draft said "Lua 5.3" — that was wrong; miniLua was upgraded to 5.5.
+  See "Lua 5.5 caveats" below.)*
 
 ## Roles / wire protocol
 
@@ -54,107 +87,165 @@ miniEdit response attribute uses:
   size encoding="base64">` children under the response + `children`/`numchildren`
 - `CheckError` fails unless `transaction_id` matches.
 
-miniEdit `URIToFileName` decodes `file:///` URI; engine must likewise parse the
-`-f file:///...` file argument (`FileNameToURI`/`URIToFileName` exist in minilib
-`mnUtils` — reuse them).
+The engine must parse the `-f file:///...` file argument the same way miniEdit's
+`URIToFileName` does (`file:///` URI decode). The miniLua client does its own minimal
+percent-encode/decode for this — **it must not depend on minilib** (see Key files).
 
-## Tyro-side architecture
+## Tyro-side vs miniLua-side architecture
 
-New unit: `src/TyroDebugger.pas` (DBGp client over `TmnClientSocket` + Lua hooks).
+### miniLua side (reusable) — `miniLua/LuaDebugger.pas`
 
-Components:
-- `TTyroDebugger` — owns the socket connection, breakpoint list, step state,
-  command dispatch; globals/accessors gated by existing `IsDebug` flag.
-- Lua hook: add a line hook (`LUA_MASKLINE`, count e.g. 1) alongside the existing
-  `LUA_MASKCOUNT` 100 hook in `LuaClasses.pas` (`HookCount` currently raises
-  `luaL_error` on termination). Debug hook inspects current line, checks
-  breakpoints / step state, and when stopped blocks reading socket + replying until
-  resume command arrives.
+- `TLuaDebugger` — connection state machine, breakpoint list, step state, command dispatch.
+- Transport through an **injected interface** (e.g. `ILuaDbgpTransport` with `Connect`,
+  `Read`, `Write`, `Close`, `Connected`). **No socket code inside miniLua.**
+- Lua hook integration (see "Hook composition" below).
+- Breakpoint matching, stepping, `stack_get`, `context_get`, `property_get/set`,
+  `property_value`, `eval` — built on `lua_getstack/getinfo/getlocal/setlocal/getupvalue`.
+- Self-contained minimal URI encode/decode for `fileuri` / `-f file:///...` (percent-encoding,
+  ~20 lines) — do **not** depend on minilib for this.
+- Hand-built XML responses (the protocol is simple); **no fcl-xml / minilib dependency**, so
+  the unit stays portable and lean.
 
 Execution states (mirror `TLuaStatus`):
-- running: Lua executes; hook returns immediately (only breakpoint check)
-- stopped: Lua blocked in hook; engine answers commands (`stack_get`,
-  `context_get`, `property_get/set`, `eval`, breakpoint changes); main thread frozen
-- step kinds: step_into / step_over / step_out tracked in hook
-- finished: after script ends, engine sends `status="stopping"` then closes
+- **running**: Lua executes; hook returns immediately (only breakpoint check)
+- **stopped**: Lua blocked in hook; engine answers commands (`stack_get`, `context_get`,
+  `property_get/set`, `eval`, breakpoint changes); main thread frozen
+- **step kinds**: step_into / step_over / step_out tracked in the hook
+- **finished**: after the script ends, engine sends `status="stopping"` then closes
 
 Command loop inside the paused hook:
 - `feature_get`, `feature_set` -> immediate reply, stay stopped
 - `breakpoint_set` / `remove` -> update list, reply with `id`, stay stopped
-- `property_value`, `context_get`, `property_get/set`, `eval`, `stack_get` ->
-  build reply, stay stopped
-- `run` / `step_*` -> set new state, break out of loop (resume Lua)
+- `property_value`, `context_get`, `property_get/set`, `eval`, `stack_get` -> build reply,
+  stay stopped
+- `run` / `step_*` -> set new state, break out of the loop (resume Lua)
 - `stop` / `detach` -> disable hook, terminate run, reply, close
 
-Before any script execution when `IsDebug`: connect to `127.0.0.1:9000`, send init:
+Before any script execution when debugging, connect to `127.0.0.1:9000` and send init:
 ```
 <?xml version="1.0" encoding="iso-8859-1"?>
 <init xmlns="urn:debugger_protocol_v1" fileuri="file:///..." language="Lua"
       appid="tyro" idekey="..." engine_version="Tyro">...</init>
 ```
-(`idekey` read by editor; `fileuri` = URI of the running script.)
+(`idekey` is read by the editor; `fileuri` = URI of the running script.)
 
-### Lua integration points (already present)
+### Tyro side (host glue)
 
-- `LuaAPI.pas`: `lua_sethook`, `lua_gethook`, hook consts (`LUA_MASKLINE`,
-  `LUA_MASKCOUNT`), `lua_getstack`, `lua_getinfo`, `lua_getlocal`/`setlocal`,
-  `lua_getupvalue`/`setupvalue`, `lua_settop`/`gettop`, `lua_Debug` record,
-  `lua_Hook` callback type.
-- `LuaClasses.pas`: existing `HookCount` (`lua_sethook(..., LUA_MASKCOUNT, 100)`),
-  threadvar `LuaStatus` (`luaNone, luaReady, luaRunning, luaTerminated`),
-  `LuaSetTerminated`, `TLuaHelper.GetStack/GetInfo`, `RunString`. Lua 5.3 embedded.
-- Scripts run on `TTyroScriptThread` (lower priority) or on main thread when
-  `RunInMain` (`TyroEngines.pas` `TTyroMain.Init`, lines ~360-389). `TTyroScript`
-  lifecycle: `Start -> BeforeRun -> Run -> AfterRun`.
+- A **transport adapter** (small new unit under `src/tyrolib/`, or inline in the script
+  layer) implementing `ILuaDbgpTransport` over `TmnClientSocket` (minilib `MiniSockets`),
+  connecting to `127.0.0.1:9000`.
+- Gate everything on the existing `IsDebug` flag (`src/TyroEngines.pas:54`, loaded from the
+  `debug` config key at `:2365`).
+- Engine freeze / overlay / quit path in `TTyroMain` (Subtask 5).
+- Scripts run on `TTyroScriptThread` (lower priority) or on the main thread when `RunInMain`
+  (`TyroEngines.pas` `TTyroMain.Init`). `TTyroScript` lifecycle: `Start -> BeforeRun -> Run ->
+  AfterRun`. The hook runs on whichever thread executes Lua.
 
-### Freezing the engine (whole engine pauses)
+### Freezing the engine (whole engine pauses) — Tyro side
 
-- The Lua thread blocks in the hook at a stop; the main loop must also stop
-  advancing. Add a `TDebuggerHalt` flag / `Sleep` in `TTyroMain` draw/update loop:
-  while debugger is in `stopped` state, keep processing the window loop but skip
-  game update/draw (still draw a "paused" overlay), `Sleep(15)`.
-- Script-thread -> main-loop communication via a plain `Boolean` (interlocked) —
-  hook sets `Stopped` on entry, clears on resume; main loop polls each frame.
-- Avoid deadlock: while stopped, do NOT call `TTyroScript.RunQueueObject`
-  (Synchronize) from the hook; the socket work is done directly in the hook thread.
-- `IsDebug` global already exists in `TyroEngines.pas` (line 32) and is loaded from
-  config key `'debug'` (line 277) — gate the whole debugger on it.
+- The Lua thread blocks in the hook at a stop; the main loop must also stop advancing. Add a
+  `TDebuggerHalt` flag / `Sleep` in the `TTyroMain` draw/update loop: while the debugger is in
+  the `stopped` state, keep processing the window loop but skip game update/draw (still draw a
+  "paused" overlay), `Sleep(15)`.
+- Script-thread -> main-loop communication via a plain `Boolean` (interlocked) — the hook sets
+  `Stopped` on entry, clears on resume; the main loop polls each frame.
+- Avoid deadlock: while stopped, do NOT call `TTyroScript.RunQueueObject` (Synchronize) from the
+  hook; socket work is done directly in the hook thread.
 
-### Steps (implementation order)
+## Hook composition (the key technical risk)
 
-1. Add `MiniSockets.lpk` to `tyro.lpi` (requires unit `mnClients`, `mnUtils`).
-2. New `TyroDebugger.pas`: connection (connect to 127.0.0.1:9000), `init` packet,
-  read-command-loop skeleton, NULL-terminated read/write helpers (mirror
-  `Stream.ReadUntil(#0, ...)` used by miniEdit).
-3. Reply builders: `feature_set`, `breakpoint_set/remove`, `stack_get`,
-  `context_get`, `property_get/set`, `property_value`, `eval`, statuses.
-   Use minilib `mnXMLUtils`/`mnXMLNodes` or manual string assembly (proto is
-   simple enough to hand-build with proper escaping).
-4. Lua line hook: install alongside `HookCount` when debugger active; inspect
-   `lua_Debug` (`currentline`, `short_src`), match breakpoints by file+line;
-   implement step_into/over/out and the blocked command loop.
-   Note: `TLuaScript`/`TLuaObject` flow is main-thread `RunString`/callback based;
-    hook runs on whichever thread executes Lua.
-5. Wire breakpoints table; parse `-f file:///...` and `-n <line>` from editor.
-6. Engine freeze: `TTyroMain` polls debugger `Stopped` each frame; skip update
-   while stopped; draw debugger overlay; ensure quit path (`WindowShouldClose`)
-   still works (stop script + detach socket).
-7. Status reporting: on script end send `status="stopping"`; on `detach`/`stop`
-   close connection and terminate gracefully (respect `LuaSetTerminated`).
-8. Verify with miniEdit: set breakpoint in a Lua script, run Tyro with `debug`
-   enabled, step/continue, watches, eval, variable view. Also test
-   `miniEdit\source\test\DebugServer` stub for a minimal wire check.
+Lua allows only **one** hook function per state, and the slot is already used two ways:
 
-## Key files
+1. **miniLua termination hook** — `TLua.Init(SafeMode, HookCount)` installs `HookCallback` with
+   `LUA_MASKCOUNT, HookCount` (default 100) to abort runaway scripts
+   (`miniLua/LuaClasses.pas:603`, install at `:655`).
+2. **Tyro callback watchdog** — `TyroLua.pas` `BeginCallbackWatch`/`EndCallbackWatch` *swap in*
+   `CallbackWatchHook` (`LUA_MASKCOUNT, 100`) around each engine callback to abort callbacks
+   over 3 s, then restore the previous hook (`src/tyrolib/TyroLua.pas:1267-1295`).
 
-- `D:\lab\pascal\tyro\src\LuaAPI.pas`        — Lua debug APIs, `lua_Debug`, `lua_Hook`
-- `D:\lab\pascal\tyro\src\LuaClasses.pas`    — `TLua.Init` hook install, `LuaStatus`, `LuaSetTerminated`
-- `D:\lab\pascal\tyro\src\TyroEngines.pas`   — `IsDebug` (line 32/277), main loop, script creation (360-389)
-- `D:\lab\pascal\tyro\src\TyroScripts.pas`   — `TTyroScriptThread`, `TTyroScript.Start/Run`, `RunQueueObject`
-- `D:\lab\pascal\tyro\src\tyro.lpi`          — add `MiniSockets.lpk`; uses `raylib;tyrolib` unit paths
-- `D:\lab\pascal\minilib\socket\source\mnClients.pas`    — `TmnClientSocket`
-- `D:\lab\pascal\minilib\socket\source\mnSockets.pas`, `mnConnections.pas` — socket framework
-- `D:\lab\pascal\minilib\socket\source\mnUtils.pas`      — `FileNameToURI` / `URIToFileName`
-- `D:\lab\pascal\minilib\socket\package\MiniSockets.lpk` — package to add to Tyro
-- `D:\lab\pascal\miniEdit\source\lib\dbgpServers.pas`    — editor-side DBGp server = protocol contract
-- `D:\lab\pascal\miniEdit\source\test\DebugServer\`      — stub debuggee (`mnDBGServers.pas`, `MainForm.pas`, readme)
+A DBGp **line** hook (`LUA_MASKLINE`) cannot simply be installed on top — it would clobber one
+of the above. **Solution: one composed dispatcher hook**, installed as the base hook only when
+the debugger is active:
+
+- Mask = `LUA_MASKLINE OR LUA_MASKCOUNT` (count = the termination interval).
+- The dispatcher routes on `ar.event`:
+  - `LUA_HOOKCOUNT` -> script-termination / status check **and** the callback-deadline check
+    (absorbing today's `HookCallback` + `CallbackWatchHook` roles).
+  - `LUA_HOOKLINE` -> breakpoint / step inspection (current line, `short_src`).
+- When the debugger is **inactive**, fall back to the existing termination-only count hook so
+  non-debug builds behave exactly as today.
+- Refactor `BeginCallbackWatch`/`EndCallbackWatch` so the watchdog **composes with** (does not
+  clobber) the debugger hook — e.g. the dispatcher owns the slot and the watchdog only sets a
+  deadline the dispatcher checks, instead of replacing the hook.
+
+> This is the riskiest part. Prototype the dispatcher in **Subtask 2** before building the rest
+> of the hook logic on top of it.
+
+## Lua 5.5 caveats
+
+- The debug API used here exists in 5.5 (confirmed in `miniLua/LuaAPI.pas`): `lua_sethook`,
+  `lua_gethook`, `lua_gethookmask`, `lua_gethookcount`, `LUA_MASKLINE`, `LUA_MASKCOUNT`,
+  `lua_getstack`, `lua_getinfo`, `lua_getlocal`, `lua_setlocal`, `lua_getupvalue`, `lua_Debug`,
+  `lua_Hook`.
+- **`lua_setupvalue` does not exist in 5.2+.** To *set* an upvalue (for `property_set` on an
+  upvalue), use `lua_getupvalue` to obtain the index, then `lua_replace`. Verify against
+  `LuaAPI.pas` before relying on it.
+- Tail calls / line attribution in 5.4/5.5 can make `step_out`/`step_over` slightly surprising
+  at edge cases; acceptable for Lua-level stepping.
+- You **cannot step into** engine/native (Pascal) calls — `game.*`, `sprite.*`, raylib bindings.
+  `step_over` across them works; `step_into` does not. Set expectations accordingly.
+
+## Key files (corrected)
+
+**miniLua (reusable client):**
+- `D:\lab\pascal\miniLua\LuaAPI.pas` — Lua 5.5 C API: `lua_sethook` (`:490`), `lua_gethook`
+  (`:491`), hook mask/count consts (`:429-430`), `lua_getstack` (`:482`), `lua_getinfo`
+  (`:483`), `lua_getlocal/setlocal` (`:484-485`), `lua_getupvalue` (`:486`), `lua_Debug`,
+  `lua_Hook`.
+- `D:\lab\pascal\miniLua\LuaClasses.pas` — `TLua.Init` (`:603`) + hook install (`:655`),
+  `TLuaStatus` (`:36`), `SetTerminated` (`:598`), `TLuaHelper.GetStack` (`:1166`) / `GetInfo`
+  (`:1171`) / `SetHook` (`:1112`) / `GetHookCount` (`:1127`).
+- `D:\lab\pascal\miniLua\minilua.lpk` — package to extend (or the new `luadebugger.lpk`).
+- `D:\lab\pascal\miniLua\LuaDebugger.pas` — **NEW**: the DBGp client.
+
+**Tyro (host glue):**
+- `D:\lab\pascal\tyro\src\TyroEngines.pas` — `IsDebug` (`:54`), config load (`:2365`), main loop.
+- `D:\lab\pascal\tyro\src\tyrolib\TyroLua.pas` — callback watchdog `BeginCallbackWatch` /
+  `EndCallbackWatch` / `CallbackWatchHook` (`:1267-1295`) to reconcile with the debugger hook.
+- `D:\lab\pascal\tyro\src\tyrolib\TyroScripts.pas` — `TTyroScriptThread`, script lifecycle.
+- `D:\lab\pascal\tyro\src\tyro.lpi` — add MiniSockets (+ the transport-adapter unit); already
+  references `..\..\miniLua` and requires the `miniLua` package.
+
+**Transport (Tyro side, minilib):**
+- `D:\lab\pascal\minilib\socket\source\mnClients.pas` — `TmnClientSocket`.
+- `D:\lab\pascal\minilib\socket\source\mnSockets.pas`, `mnConnections.pas` — socket framework.
+- `D:\lab\pascal\minilib\socket\package\MiniSockets.lpk` — package to add to Tyro.
+
+**URI helpers (only if a host wants them; the miniLua client does its own minimal version):**
+- `D:\lab\pascal\minilib\xml\source\mnXMLUtils.pas` — `FileNameToURI` / `URIToFileName`
+  (decl `:56-57`, impl `:169`, `:203`). *(An earlier draft wrongly said `mnUtils.pas`.)*
+
+**Editor (protocol contract):**
+- `D:\lab\pascal\miniEdit\source\lib\dbgpServers.pas` — editor-side DBGp **server** = contract.
+- `D:\lab\pascal\miniEdit\source\test\DebugServer\` — stub debuggee (`mnDBGServers.pas`,
+  `MainForm.pas`, readme) for minimal wire checks.
+
+## Subtasks (each = one commit; confirm before the next)
+
+- [x] **Subtask 0 — this doc.** Correct paths/version, miniLua placement + transport
+  abstraction, hook composition, subtask plan.
+- [ ] **Subtask 1 — miniLua: transport-agnostic DBGp core.** New `LuaDebugger.pas` (+ package
+  decision). Transport interface, NULL-terminated message I/O, `<init>` packet, command-dispatch
+  skeleton, `feature_set/get`, `run/stop/detach`, self-contained URI encode/decode, hand-built
+  XML. Verify with an in-memory/loopback harness (no miniEdit yet).
+- [ ] **Subtask 2 — miniLua: Lua hook integration.** Compose the single dispatcher hook
+  (termination + callback-deadline + line breakpoint/step), breakpoint table, step
+  into/over/out, `stack_get`. Verify with a standalone script harness.
+- [ ] **Subtask 3 — miniLua: variables + eval.** `context_get`, `property_get/set`,
+  `property_value` (watches), `eval` via `lua_getlocal/setlocal` (+ the 5.5 upvalue approach).
+- [ ] **Subtask 4 — Tyro: transport adapter + gating.** Implement `ILuaDbgpTransport` over
+  `TmnClientSocket`; add MiniSockets to `tyro.lpi`; wire behind `IsDebug`.
+- [ ] **Subtask 5 — Tyro: engine freeze + overlay + quit + status.** Freeze `TTyroMain` while
+  stopped, draw a paused overlay, keep quit working, send `status="stopping"` on script end.
+- [ ] **Subtask 6 — Verify end-to-end with miniEdit.** Breakpoint/step/continue/watches/eval in a
+  real Lua script; also check against the `DebugServer` stub. Test files live in `temp/`.
