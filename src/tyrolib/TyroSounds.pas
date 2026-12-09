@@ -1240,7 +1240,7 @@ function TLoopSignal.NextSample: Single;
 var
   v, fr: Single;
 begin
-  if not Active or ((Samples = nil) and not Assigned(Wave)) or (SampleRate <= 0) then
+  if not Active or ((Samples = nil) and (@Wave = nil)) or (SampleRate <= 0) then
   begin
     Result := 0;
     Exit;

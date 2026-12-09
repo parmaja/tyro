@@ -21,7 +21,7 @@ interface
 
 uses
   Classes, SysUtils, Types, Generics.Collections,
-  LuaAPI, LuaClasses,
+  LuaClasses,
   RayLib, RayClasses, //remove it
   chipmunk, //cpVect for the joint anchors
   mnUtils, mnLogs, mnClasses, mnDON,
@@ -1270,7 +1270,7 @@ begin
   if (GCallbackDeadline <> 0) and (TThread.GetTickCount64 > GCallbackDeadline) then
   begin
     GCallbackTimedOut := True;
-    luaL_error(L, PUTF8Char('Callback took too long - possible infinite loop'));
+    L.Error('Callback took too long - possible infinite loop');
   end;
   //Keep the state-termination check the script's original hook performs.
   if Assigned(GCallbackOldHook) then
@@ -1279,17 +1279,17 @@ end;
 
 procedure BeginCallbackWatch(L: Plua_State);
 begin
-  GCallbackOldHook := lua_gethook(L);
-  GCallbackOldMask := lua_gethookmask(L);
-  GCallbackOldCount := lua_gethookcount(L);
+  GCallbackOldHook := L.GetHook;
+  GCallbackOldMask := L.GetHookMask;
+  GCallbackOldCount := L.GetHookCount;
   GCallbackTimedOut := False;
   GCallbackDeadline := GetTickCount64 + cCallbackTimeoutMs;
-  lua_sethook(L, @CallbackWatchHook, LUA_MASKCOUNT, 100);
+  L.SetHook(@CallbackWatchHook, LUA_MASKCOUNT, 100);
 end;
 
 procedure EndCallbackWatch(L: Plua_State);
 begin
-  lua_sethook(L, GCallbackOldHook, GCallbackOldMask, GCallbackOldCount);
+  L.SetHook(GCallbackOldHook, GCallbackOldMask, GCallbackOldCount);
   GCallbackDeadline := 0;
   GCallbackOldHook := nil;
 end;
@@ -1414,13 +1414,13 @@ begin
   Result := 1;
   //1) Existing globals win; raw read never re-enters __index
   L.PushValue(2);
-  lua_rawget(L, 1);
-  if not lua_isnil(L, -1) then
+  L.RawGet(1);
+  if not L.IsNil(-1) then
     Exit;
   L.Pop(1); //[globals, key]
 
   //2) Only string names can refer to a sprite/control
-  if lua_type(L, 2) <> LUA_TSTRING then
+  if L.GetType(2) <> LUA_TSTRING then
   begin
     L.PushNil;
     Exit;
@@ -1432,8 +1432,8 @@ begin
   AHandle := Engine.Sprites.FindByName(aName);
   if AHandle > cSpriteInvalid then
   begin
-    lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + AHandle); //[globals, key, sprite?]
-    if not lua_istable(L, -1) then
+    L.GetRegistryRef(cSpriteRegistryBase + AHandle); //[globals, key, sprite?]
+    if not L.IsTable(-1) then
     begin
       L.Pop(1);
       Sprite.RegisterSprite(AHandle); //[globals, key, sprite]
@@ -1441,7 +1441,7 @@ begin
     //cache it raw into the globals table and return it
     L.PushValue(-1); //[globals, key, sprite, sprite]
     L.PushValue(2); //[globals, key, sprite, sprite, key]
-    lua_rawset(L, 1); //globals[key] = sprite -> [globals, key, sprite]
+    L.RawSet(1); //globals[key] = sprite -> [globals, key, sprite]
     L.Remove(1); //[key, sprite]
     L.Remove(1); //[sprite]
     Exit;
@@ -1451,15 +1451,15 @@ begin
   AHandle := Controls.FindByName(aName);
   if AHandle > 0 then
   begin
-    lua_rawgeti(L, LUA_REGISTRYINDEX, cControlRegistryBase + AHandle);
-    if not lua_istable(L, -1) then
+    L.GetRegistryRef(cControlRegistryBase + AHandle);
+    if not L.IsTable(-1) then
     begin
       L.Pop(1);
       Controls.RegisterControl(AHandle);
     end;
     L.PushValue(-1);
     L.PushValue(2);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     L.Remove(1); L.Remove(1);
     Exit;
   end;
@@ -1468,15 +1468,15 @@ begin
   AHandle := Engine.Tiles.FindByName(aName);
   if AHandle > cTileMapInvalid then
   begin
-    lua_rawgeti(L, LUA_REGISTRYINDEX, cTileRegistryBase + AHandle);
-    if not lua_istable(L, -1) then
+    L.GetRegistryRef(cTileRegistryBase + AHandle);
+    if not L.IsTable(-1) then
     begin
       L.Pop(1);
       Tile.RegisterTile(AHandle);
     end;
     L.PushValue(-1);
     L.PushValue(2);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     L.Remove(1); L.Remove(1);
     Exit;
   end;
@@ -1485,15 +1485,15 @@ begin
   AHandle := Engine.Models.FindByName(aName);
   if AHandle > cModel3DInvalid then
   begin
-    lua_rawgeti(L, LUA_REGISTRYINDEX, cModelRegistryBase + AHandle);
-    if not lua_istable(L, -1) then
+    L.GetRegistryRef(cModelRegistryBase + AHandle);
+    if not L.IsTable(-1) then
     begin
       L.Pop(1);
       Model.RegisterModel(AHandle);
     end;
     L.PushValue(-1);
     L.PushValue(2);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     L.Remove(1); L.Remove(1);
     Exit;
   end;
@@ -1506,7 +1506,7 @@ end;
 // lua_rawset never re-enters __newindex (no recursion).
 function TLuaScript.__global_setter(L: Plua_State): integer; cdecl;
 begin
-  lua_rawset(L, 1);
+  L.RawSet(1);
   Result := 0;
 end;
 
@@ -1556,10 +1556,10 @@ var
   field: UTF8String;
 begin
   Result := 0;
-  field := lua_tostring(L, 2);
+  field := L.ToString(2);
   if field = 'active' then
   begin
-    lua_pushboolean(L, Engine.Console.Visible);
+    L.PushBoolean(Engine.Console.Visible);
     Result := 1;
   end
   else if field = 'align' then
@@ -1567,30 +1567,30 @@ begin
     // TAlign = (alNone=0, alLeft=1, alTop=2, alRight=3, alBottom=4, alClient=5)
     i := Ord(Engine.Console.Align);
     case i of
-      0: lua_pushstring(L, 'none');
-      1: lua_pushstring(L, 'left');
-      2: lua_pushstring(L, 'top');
-      3: lua_pushstring(L, 'right');
-      4: lua_pushstring(L, 'bottom');
-      5: lua_pushstring(L, 'client');
+      0: L.PushString('none');
+      1: L.PushString('left');
+      2: L.PushString('top');
+      3: L.PushString('right');
+      4: L.PushString('bottom');
+      5: L.PushString('client');
     else
-      lua_pushstring(L, 'none');
+      L.PushString('none');
     end;
     Result := 1;
   end
   else if field = 'height' then
   begin
-    lua_pushinteger(L, Engine.Console.Height);
+    L.PushInteger(Engine.Console.Height);
     Result := 1;
   end
   else if field = 'width' then
   begin
-    lua_pushinteger(L, Engine.Console.Width);
+    L.PushInteger(Engine.Console.Width);
     Result := 1;
   end
   else if field = 'margin' then
   begin
-    lua_pushinteger(L, Engine.Console.Margin);
+    L.PushInteger(Engine.Console.Margin);
     Result := 1;
   end;
 end;
@@ -1605,7 +1605,7 @@ var
 begin
   Result := 0;
   field := L.ToString(2);
-  if lua_isinteger(L, -1) then
+  if L.IsInteger(-1) then
   begin
     if field = 'margin' then
       Engine.Window.Margin := L.ToInteger(-1)
@@ -1619,7 +1619,7 @@ begin
         FScript.AddQueueObject(TSetFPSObject.Create(i));
     end;
   end
-  else if lua_isboolean(L, -1) then
+  else if L.IsBoolean(-1) then
   begin
     if field = 'sizable' then
       Engine.Sizable := L.ToBoolean(-1);
@@ -1659,7 +1659,7 @@ begin
   field := L.ToString(2);
   if field = 'title' then
   begin
-    if lua_isstring(L, -1) then
+    if L.IsString(-1) then
     begin
       Engine.World.Title := L.ToString(-1);
       Result := 1;
@@ -1679,7 +1679,7 @@ begin
     //Presentation switch: while false the engine keeps draining the queue
     //(loads of sprites, textures and models still land) but presents only
     //the screen canvas - the world stays dark for a loading splash.
-    if lua_isboolean(L, -1) then
+    if L.IsBoolean(-1) then
     begin
       Engine.World.Enabled := L.ToBoolean(-1);
       Result := 1;
@@ -2261,18 +2261,18 @@ var
   BestDist, Dist: Integer;
 begin
   Result := inherited Getter(L);
-  if (Result = 0) and (FName <> '') and (lua_type(L, 2) = LUA_TSTRING) and lua_istable(L, 1) then
+  if (Result = 0) and (FName <> '') and (L.GetType(2) = LUA_TSTRING) and L.IsTable(1) then
   begin
     Field := L.ToString(2);
     if (Field = '') or (Field[1] = '_') or (Field = FLastHintField) then
       Exit;
     Best := '';
     BestDist := 3;
-    lua_pushnil(L);
-    while lua_next(L, 1) <> 0 do
+    L.PushNil;
+    while L.Next(1) <> 0 do
     begin
-      lua_pop(L, 1); //pop value, keep key
-      if lua_type(L, -1) = LUA_TSTRING then
+      L.Pop(1); //pop value, keep key
+      if L.GetType(-1) = LUA_TSTRING then
       begin
         Cand := L.ToString(-1);
         if (Cand <> '') and (Cand[1] <> '_') then
@@ -2504,7 +2504,7 @@ begin
     State.Register(Name, 'point', Self, Self.Point_func);
     State.Register(Name, 'test', Self, Self.Test_func);
 
-    lua_getglobal(State, PUTF8Char(UTF8String(Name)));
+    State.GetGlobal(Name);
     State.NewTable;
     State.RegisterMethod('rectH', Self.GradientH_func);
     State.RegisterMethod('rectV', Self.GradientV_func);
@@ -2536,25 +2536,25 @@ begin
   end
   else if field = 'area' then
   begin
-    if lua_istable(L, -1) then
+    if L.IsTable(-1) then
     begin
       area := Default(TRectangle);
-      lua_rawgeti(L, -1, 1);
+      L.RawGetI(-1, 1);
       if L.IsNumber(-1) then
         area.x := L.ToNumber(-1);
-      lua_pop(L, 1);
-      lua_rawgeti(L, -1, 2);
+      L.Pop(1);
+      L.RawGetI(-1, 2);
       if L.IsNumber(-1) then
         area.y := L.ToNumber(-1);
-      lua_pop(L, 1);
-      lua_rawgeti(L, -1, 3);
+      L.Pop(1);
+      L.RawGetI(-1, 3);
       if L.IsNumber(-1) then
         area.width := L.ToNumber(-1);
-      lua_pop(L, 1);
-      lua_rawgeti(L, -1, 4);
+      L.Pop(1);
+      L.RawGetI(-1, 4);
       if L.IsNumber(-1) then
         area.height := L.ToNumber(-1);
-      lua_pop(L, 1);
+      L.Pop(1);
       FScript.AddQueueObject(TSetEffectAreaObject.Create(Engine.Board, area));
     end;
   end;
@@ -2601,15 +2601,15 @@ begin
     else
       //No board yet: answer an empty rectangle rather than dereferencing it.
       area := Default(TRectangle);
-    lua_createtable(L, 4, 0);
-    lua_pushnumber(L, area.x);
-    lua_rawseti(L, -2, 1);
-    lua_pushnumber(L, area.y);
-    lua_rawseti(L, -2, 2);
-    lua_pushnumber(L, area.width);
-    lua_rawseti(L, -2, 3);
-    lua_pushnumber(L, area.height);
-    lua_rawseti(L, -2, 4);
+    L.CreateTable(4, 0);
+    L.PushNumber(area.x);
+    L.RawSetI(-2, 1);
+    L.PushNumber(area.y);
+    L.RawSetI(-2, 2);
+    L.PushNumber(area.width);
+    L.RawSetI(-2, 3);
+    L.PushNumber(area.height);
+    L.RawSetI(-2, 4);
     Result := 1;
   end;
 end;
@@ -2631,17 +2631,17 @@ procedure PushArgsGlobal(L: PLua_State);
 var
   i: Integer;
 begin
-  lua_createtable(L, 0, 0);
+  L.CreateTable(0, 0);
   if Res <> nil then
   begin
     for i := 0 to Res.Args.Count - 1 do
     begin
-      lua_pushinteger(L, i + 1);
-      lua_pushstring(L, PUTF8Char(UTF8String(Res.Args[i])));
-      lua_rawset(L, -3);
+      L.PushInteger(i + 1);
+      L.PushString(Res.Args[i]);
+      L.RawSet(-3);
     end;
   end;
-  lua_setglobal(L, 'args');
+  L.SetGlobal('args');
 end;
 
 procedure TLuaScript.Init;
@@ -3014,8 +3014,8 @@ begin
   //the workspace and the app folder. The table that remembers what already ran
   //lives in the registry, since package.loaded is no longer there to hold it.
   Lua.State.RegisterGlobal('require', Require_func);
-  lua_newtable(Lua.State); //[cache]
-  lua_setfield(Lua.State, LUA_REGISTRYINDEX, PUTF8Char(cRequireCache));
+  Lua.State.NewTable; //[cache]
+  Lua.State.SetRegistry(string(UTF8String(cRequireCache)));
 
   // Sprite system: Sprites.new creates a sprite, Sprites("name") finds by name
   Lua.State.RegisterTable('sprites');
@@ -3027,7 +3027,7 @@ begin
   Lua.State.Register('sprites', '__call', Self, Sprites.Call_func, True);
   // Pluto class for `new Sprite([name [, file]])` and `class MySprite extends Sprite`
   Sprite.PushClass(Lua.State);
-  lua_setglobal(Lua.State, 'Sprite');
+  Lua.State.SetGlobal('Sprite');
 
   // Paint sheets: images.new(w, h) makes a small canvas the script draws on
   // itself (no file); sprite:fromimage(sheet) turns those pixels into a sprite
@@ -3068,7 +3068,7 @@ begin
   Lua.State.Register('models', '__call', Self, Models.Call_func, True);
   // Pluto class for `new Model([name [, file]])` and `class MyModel extends Model`
   Model.PushClass(Lua.State);
-  lua_setglobal(Lua.State, 'Model');
+  Lua.State.SetGlobal('Model');
 
   // Particle sparks: particles.emit(x, y [, count] [, options]) throws a burst
   // of sparks at a screen pixel and the engine steps and draws it until the
@@ -3166,7 +3166,7 @@ begin
   //is what "obj:method()" needs, but it shifts the metamethod arguments to
   //(table, table, key[, value]) and __newindex would then leave two values on
   //the Lua stack (corrupting it).
-  lua_pushglobaltable(Lua.State); //[globals]
+  Lua.State.PushGlobalTable; //[globals]
   Lua.State.NewTable; //[globals, meta]
   Lua.State.RegisterMeta('__index', __global_getter);
   Lua.State.RegisterMeta('__newindex', __global_setter);
@@ -3183,7 +3183,7 @@ begin
   //slot before the state closes (Prepare normally releases it after Run).
   if (Lua.State <> nil) and (FCompiledRef <> LUA_NOREF) then
   begin
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, FCompiledRef);
+    Lua.State.Unref(FCompiledRef);
     FCompiledRef := LUA_NOREF;
   end;
   // Lua holds light-userdata/method pointers to these facade objects, so close
@@ -3314,7 +3314,7 @@ end;
 //no longer starts a thread just to discover a syntax error on line 1.
 function TLuaScript.Prepare: Boolean;
 var
-  S, Msg: UTF8String;
+  Msg: string;
 begin
   Result := True;
   FLastError := '';
@@ -3322,24 +3322,17 @@ begin
     Exit(False);
   if FCompiledRef <> LUA_NOREF then
   begin
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, FCompiledRef);
+    Lua.State.Unref(FCompiledRef);
     FCompiledRef := LUA_NOREF;
   end;
-  S := UTF8String(Source.Text);
   //Same chunk name RunString uses, so line numbers keep the '@tyro_script:'
   //shape the editor's error parser expects.
-  if luaL_loadbuffer(Lua.State, PUTF8Char(S), Length(S), '@tyro_script') <> LUA_OK then
+  FCompiledRef := Lua.State.LoadString(Source.Text, '@tyro_script', Msg);
+  if FCompiledRef = LUA_NOREF then
   begin
-    if Lua.State.IsString(-1) then
-      Msg := lua_tostring(Lua.State, -1)
-    else
-      Msg := '(syntax error)';
-    Lua.State.Pop(1);
-    FLastError := string(Msg);
+    FLastError := Msg;
     Result := False;
-  end
-  else
-    FCompiledRef := luaL_ref(Lua.State, LUA_REGISTRYINDEX);
+  end;
 end;
 
 //True when the script exposes the optional init() setup hook. Checked on the
@@ -3389,7 +3382,7 @@ begin
     try
       Ok := Lua.State.Run(FCompiledRef, Msg);
     finally
-      luaL_unref(Lua.State, LUA_REGISTRYINDEX, FCompiledRef);
+      Lua.State.Unref(FCompiledRef);
       FCompiledRef := LUA_NOREF;
     end;
     if not Ok then
@@ -3435,9 +3428,9 @@ var
 begin
   if (ARef = LUA_NOREF) or (Lua.State = nil) then
     Exit;
-  lua_rawgeti(Lua.State, LUA_REGISTRYINDEX, ARef); //[.. args.., fn]
-  lua_insert(Lua.State, AFirst); //[.., fn, args..]
-  if lua_pcall(Lua.State, ACount, 0, 0) <> LUA_OK then
+  Lua.State.GetRegistryRef(ARef); //[.. args.., fn]
+  Lua.State.Insert(AFirst); //[.., fn, args..]
+  if Lua.State.PCall(ACount, 0, 0) <> LUA_OK then
   begin
     Msg := Lua.State.ToString(-1);
     Lua.State.Pop(1);
@@ -3502,7 +3495,7 @@ begin
   //on("update", fn) handlers ride the same delta the global update() gets;
   //the pushed dt stays on the stack for CallGlobal to consume.
   if HandlerCountNamed(cEventUpdate) > 0 then
-    Dispatch(cEventUpdate, Lua.State, lua_gettop(Lua.State), 1);
+    Dispatch(cEventUpdate, Lua.State, Lua.State.StackCount, 1);
   if Stopped then
     Exit; //an update handler may have called exit()
   CallGlobal('update', 1);
@@ -3564,7 +3557,7 @@ begin
   Result := -1;
   if (Timers = nil) or (Lua.State = nil) then
     Exit;
-  if not lua_isfunction(L, 2) then
+  if not L.IsFunction(2) then
     Exit;
   if AMs < 0 then
     AMs := 0;
@@ -3577,8 +3570,8 @@ begin
   T.Periodic := APeriodic;
   T.Dead := False;
   T.Due := TimerClock + AMs;
-  lua_pushvalue(L, 2);
-  T.FnRef := luaL_ref(L, LUA_REGISTRYINDEX);
+  L.PushValue(2);
+  T.FnRef := L.Ref;
   Timers.Add(T);
   Result := T.Id;
 end;
@@ -3620,11 +3613,11 @@ begin
     T := Due[I];
     if T.Dead then
       Continue; //an earlier callback this very beat cancelled it
-    lua_rawgeti(Lua.State, LUA_REGISTRYINDEX, T.FnRef);
-    if lua_pcall(Lua.State, 0, 0, 0) <> LUA_OK then
+    Lua.State.GetRegistryRef(T.FnRef);
+    if Lua.State.PCall(0, 0, 0) <> LUA_OK then
     begin
-      Msg := string(UTF8String(lua_tostring(Lua.State, -1)));
-      lua_pop(Lua.State, 1);
+      Msg := Lua.State.ToString(-1);
+      Lua.State.Pop(1);
       DoError(Format('timer #%d: %s', [T.Id, Msg]));
     end;
     if not T.Periodic then
@@ -3640,7 +3633,7 @@ begin
     if T.Dead then
     begin
       if Lua.State <> nil then
-        luaL_unref(Lua.State, LUA_REGISTRYINDEX, T.FnRef);
+        Lua.State.Unref(T.FnRef);
       Timers.Delete(I);
       T.Free;
     end;
@@ -3944,13 +3937,13 @@ begin
     L.PushString('tween: not running inside a script');
     Exit;
   end;
-  if not lua_istable(L, 1) then
+  if not L.IsTable(1) then
   begin
     L.PushNil;
     L.PushString('tween: the first argument is the thing to move, a sprite or your own table');
     Exit;
   end;
-  if not lua_isstring(L, 2) then
+  if not L.IsString(2) then
   begin
     L.PushNil;
     L.PushString('tween: the second argument is the property name, like "x"');
@@ -3961,25 +3954,25 @@ begin
   IMs := ITo + 1;
   IEasing := IMs + 1;
   IDone := IEasing + 1;
-  if AHasFrom and not lua_isnumber(L, 3) then
+  if AHasFrom and not L.IsNumber(3) then
   begin
     L.PushNil;
     L.PushString('tween.from: the start value must be a number');
     Exit;
   end;
-  if not lua_isnumber(L, ITo) then
+  if not L.IsNumber(ITo) then
   begin
     L.PushNil;
     L.PushString('tween: the target value must be a number');
     Exit;
   end;
-  if not lua_isnumber(L, IMs) then
+  if not L.IsNumber(IMs) then
   begin
     L.PushNil;
     L.PushString('tween: the duration is milliseconds, a number like 300');
     Exit;
   end;
-  if (not lua_isnoneornil(L, IDone)) and (not lua_isfunction(L, IDone)) then
+  if (not L.IsNoneOrNil(IDone)) and (not L.IsFunction(IDone)) then
   begin
     L.PushNil;
     L.PushString('tween: the last argument must be a function to run when it lands, or nothing');
@@ -3991,21 +3984,21 @@ begin
   else
   begin //read the property now - __index answers for sprites, raw fields for tables
     L.PushString(PropName);
-    if (lua_gettable(L, 1) <> LUA_TNUMBER) then
+    if (L.GetTable(1) <> LUA_TNUMBER) then
     begin
-      lua_pop(L, 1);
+      L.Pop(1);
       L.PushNil;
       L.PushString('tween: ' + PropName + ' has no number to glide from - give it a value first or use tween.from');
       Exit;
     end;
-    FromV := lua_tonumber(L, -1);
-    lua_pop(L, 1);
+    FromV := L.ToNumber(-1);
+    L.Pop(1);
   end;
   T := TLuaTween.Create;
   T.Id := TweenNextId;
   Inc(TweenNextId);
-  lua_pushvalue(L, 1);
-  T.SubjRef := luaL_ref(L, LUA_REGISTRYINDEX);
+  L.PushValue(1);
+  T.SubjRef := L.Ref;
   T.Prop := PropName;
   T.From := FromV;
   T.Target := ToV;
@@ -4013,14 +4006,14 @@ begin
   if T.Duration < 1 then
     T.Duration := 1; //a zero-length glide still lands, on the next beat
   T.Elapsed := 0;
-  if lua_isstring(L, IEasing) then
+  if L.IsString(IEasing) then
     T.Easing := ParseEasing(L.ToString(IEasing))
   else
     T.Easing := cEaseQuad * 3 + cEaseOut; //the name left out: the plain glide
-  if lua_isfunction(L, IDone) then
+  if L.IsFunction(IDone) then
   begin
-    lua_pushvalue(L, IDone);
-    T.DoneRef := luaL_ref(L, LUA_REGISTRYINDEX);
+    L.PushValue(IDone);
+    T.DoneRef := L.Ref;
   end
   else
     T.DoneRef := LUA_NOREF;
@@ -4029,7 +4022,7 @@ begin
   if AHasFrom then
   begin //the punch: the start value lands before the glide begins
     L.PushNumber(FromV);
-    lua_setfield(L, 1, PUTF8Char(UTF8String(PropName)));
+    L.SetField(1, PropName);
   end;
   Result := T.Id;
 end;
@@ -4069,10 +4062,10 @@ begin
       V := T.Target //land exact: no easing curve may leave the value adrift
     else
       V := T.From + (T.Target - T.From) * TweenEase(T.Easing, P);
-    lua_rawgeti(Lua.State, LUA_REGISTRYINDEX, T.SubjRef);
-    lua_pushnumber(Lua.State, V);
-    lua_setfield(Lua.State, -2, PUTF8Char(UTF8String(T.Prop)));
-    lua_pop(Lua.State, 1);
+    Lua.State.GetRegistryRef(T.SubjRef);
+    Lua.State.PushNumber(V);
+    Lua.State.SetField(-2, T.Prop);
+    Lua.State.Pop(1);
     if (P >= 1) and (not T.Dead) then
     begin
       T.Dead := True; //a finished glide leaves the world the moment it lands
@@ -4086,15 +4079,15 @@ begin
   for I := 0 to ND - 1 do
   begin
     T := Done[I];
-    lua_rawgeti(Lua.State, LUA_REGISTRYINDEX, T.DoneRef);
-    lua_rawgeti(Lua.State, LUA_REGISTRYINDEX, T.SubjRef); //the handler meets its subject
-    if lua_pcall(Lua.State, 1, 0, 0) <> LUA_OK then
+    Lua.State.GetRegistryRef(T.DoneRef);
+    Lua.State.GetRegistryRef(T.SubjRef); //the handler meets its subject
+    if Lua.State.PCall(1, 0, 0) <> LUA_OK then
     begin
-      Msg := string(UTF8String(lua_tostring(Lua.State, -1)));
-      lua_pop(Lua.State, 1);
+      Msg := Lua.State.ToString(-1);
+      Lua.State.Pop(1);
       DoError(Format('tween #%d: %s', [T.Id, Msg]));
     end;
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, T.DoneRef);
+    Lua.State.Unref(T.DoneRef);
     T.DoneRef := LUA_NOREF;
     if Stopped then
       Break; //the callback called exit()
@@ -4107,9 +4100,9 @@ begin
     begin
       if Lua.State <> nil then
       begin
-        luaL_unref(Lua.State, LUA_REGISTRYINDEX, T.SubjRef);
+        Lua.State.Unref(T.SubjRef);
         if T.DoneRef <> LUA_NOREF then
-          luaL_unref(Lua.State, LUA_REGISTRYINDEX, T.DoneRef);
+          Lua.State.Unref(T.DoneRef);
       end;
       Tweens.Delete(I);
       T.Free;
@@ -4220,13 +4213,13 @@ begin
       T := TLuaTween(Tweens[I]);
       if T.Dead then
         Continue;
-      lua_rawgeti(Lua.State, LUA_REGISTRYINDEX, T.SubjRef);
-      if lua_rawequal(Lua.State, -1, 1) then
+      Lua.State.GetRegistryRef(T.SubjRef);
+      if Lua.State.RawEqual(-1, 1) then
       begin
         T.Dead := True;
         Inc(N);
       end;
-      lua_pop(Lua.State, 1);
+      Lua.State.Pop(1);
     end;
   L.PushInteger(N);
   Result := 1;
@@ -4307,7 +4300,7 @@ begin
     if H.Dead then
     begin
       if Lua.State <> nil then
-        luaL_unref(Lua.State, LUA_REGISTRYINDEX, H.FnRef);
+        Lua.State.Unref(H.FnRef);
       Handlers.Delete(I);
       H.Free;
     end;
@@ -4346,13 +4339,13 @@ begin
     H := FindHandler(Live[I]); //nil when a nested sweep already freed it
     if H = nil then
       Continue;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, H.FnRef);
+    L.GetRegistryRef(H.FnRef);
     for J := 0 to ACount - 1 do
-      lua_pushvalue(L, AFirst + J);
-    if lua_pcall(L, ACount, 0, 0) <> LUA_OK then
+      L.PushValue(AFirst + J);
+    if L.PCall(ACount, 0, 0) <> LUA_OK then
     begin
-      Msg := string(UTF8String(lua_tostring(L, -1)));
-      lua_pop(L, 1);
+      Msg := L.ToString(-1);
+      L.Pop(1);
       DoError(Format('on "%s" #%d: %s', [AName, H.Id, Msg]));
     end;
     Inc(Result);
@@ -4425,8 +4418,8 @@ begin
             //on("touch", fn) hears (x, y): where the finger (or the mouse) landed
             Lua.State.PushInteger(Frame.X);
             Lua.State.PushInteger(Frame.Y);
-            Dispatch(H.Name, Lua.State, lua_gettop(Lua.State) - 1, 2);
-            lua_pop(Lua.State, 2);
+            Dispatch(H.Name, Lua.State, Lua.State.StackCount - 1, 2);
+            Lua.State.Pop(2);
           end;
         end;
     end;
@@ -4457,13 +4450,13 @@ begin
     L.PushString('on: not running inside a script');
     Exit(2);
   end;
-  if not lua_isstring(L, 1) then
+  if not L.IsString(1) then
   begin
     L.PushNil;
     L.PushString('on: the first argument is the event name, like "hit" or "space"');
     Exit(2);
   end;
-  if not lua_isfunction(L, 2) then
+  if not L.IsFunction(2) then
   begin
     L.PushNil;
     L.PushString('on: the second argument is the function to run');
@@ -4490,8 +4483,8 @@ begin
       end;
     end;
   end;
-  lua_pushvalue(L, 2);
-  H.FnRef := luaL_ref(L, LUA_REGISTRYINDEX);
+  L.PushValue(2);
+  H.FnRef := L.Ref;
   H.Dead := False;
   Handlers.Add(H);
   L.PushInteger(H.Id);
@@ -4526,15 +4519,15 @@ function TLuaScript.Emit_func(L: Plua_State): integer; cdecl;
 var
   Name: string;
 begin
-  if not lua_isstring(L, 1) then
+  if not L.IsString(1) then
   begin
     L.PushNil;
     L.PushString('emit: the first argument is the event name');
     Exit(2);
   end;
   Name := LowerCase(L.ToString(1));
-  if lua_gettop(L) > 1 then
-    L.PushInteger(Dispatch(Name, L, 2, lua_gettop(L) - 1))
+  if L.StackCount > 1 then
+    L.PushInteger(Dispatch(Name, L, 2, L.StackCount - 1))
   else
     L.PushInteger(Dispatch(Name, L, 0, 0));
   Result := 1;
@@ -4547,8 +4540,8 @@ end;
 function TLuaScript.RunLine(const ALine: string; out AOutput: string): Boolean;
 var
   n: Integer;
-  p: PUTF8Char;
-  S, Msg, AChunk: UTF8String;
+  S, Msg, Err: string;
+  AChunk: UTF8String;
 
   //pcall the chunk already loaded on the stack and echo any return values
   //(REPL style); runtime errors are reported through AOutput
@@ -4556,27 +4549,25 @@ var
   var
     i: Integer;
   begin
-    if lua_pcall(Lua.State, 0, LUA_MULTRET, 0) = LUA_OK then
+    if Lua.State.PCall(0, LUA_MULTRET, 0) = LUA_OK then
     begin
       Result := True;
-      n := lua_gettop(Lua.State);
+      n := Lua.State.StackCount;
       S := '';
       for i := 1 to n do
       begin
         if i > 1 then
           S := S + #9;
-        //luaL_tolstring pushes a string representation of the value at index i
-        //onto the top of the stack; pop that copy and concatenate it. The
-        //original return values remain below and are discarded after the loop.
-        p := luaL_tolstring(Lua.State, i, nil);
-        S := S + PUTF8Char(p);
-        lua_pop(Lua.State, 1);
+        //ToStringOf converts the value at index i to text and pops the
+        //temporary copy; the original return values stay below and are
+        //discarded after the loop.
+        S := S + Lua.State.ToStringOf(i);
       end;
       if S <> '' then
         AOutput := S;
         //Log.WriteLn(S);
       //Discard the converted return values from the persistent Lua stack.
-      lua_pop(Lua.State, n);
+      Lua.State.Pop(n);
     end
     else
     begin
@@ -4594,21 +4585,13 @@ begin
   //execution in the same persistent Lua state.
   Lua.SetReady;
   AChunk := ALine;
-  if luaL_loadstring(Lua.State, PUTF8Char(AChunk)) = 0 then
+  if Lua.State.LoadBuffer(AChunk, '=(console)', Msg) then
+    RunChunk
+  //bare expression ("x", "1 + 1"): retry as "return ..." so it prints a value
+  else if Lua.State.LoadBuffer('return ' + AChunk, '=(console)', Err) then
     RunChunk
   else
-  begin
-    Msg := lua_tostring(Lua.State, -1);
-    lua_pop(Lua.State, 1);
-    //bare expression ("x", "1 + 1"): retry as "return ..." so it prints a value
-    if luaL_loadstring(Lua.State, PUTF8Char('return ' + AChunk)) = 0 then
-      RunChunk
-    else
-    begin
-      lua_pop(Lua.State, 1);
-      AOutput := Msg; //genuine syntax error: report the first one
-    end;
-  end;
+    AOutput := Msg; //genuine syntax error: report the first one
 end;
 
 procedure TLuaScript.AddQueueObject(AQueueObject: TQueueObject);
@@ -5182,53 +5165,53 @@ begin
   field := L.ToString(2);
   if field = 'visible' then
   begin
-    lua_pushboolean(L, Engine.Output.Visible);
+    L.PushBoolean(Engine.Output.Visible);
     Result := 1;
   end
   else if field = 'height' then
   begin
-    lua_pushinteger(L, Engine.Output.Height);
+    L.PushInteger(Engine.Output.Height);
     Result := 1;
   end
   else if field = 'width' then
   begin
-    lua_pushinteger(L, Engine.Output.Width);
+    L.PushInteger(Engine.Output.Width);
     Result := 1;
   end
   else if (field = 'left') or (field = 'x') then
   begin
-    lua_pushinteger(L, Engine.Output.BoundsRect.Left);
+    L.PushInteger(Engine.Output.BoundsRect.Left);
     Result := 1;
   end
   else if (field = 'top') or (field = 'y') then
   begin
-    lua_pushinteger(L, Engine.Output.BoundsRect.Top);
+    L.PushInteger(Engine.Output.BoundsRect.Top);
     Result := 1;
   end
   else if field = 'border' then
   begin
     case Engine.Output.Border of
-      brdThin: lua_pushinteger(L, 1);
-      brdThick: lua_pushinteger(L, 2);
-      brdSizable: lua_pushinteger(L, 3);
+      brdThin: L.PushInteger(1);
+      brdThick: L.PushInteger(2);
+      brdSizable: L.PushInteger(3);
     else
-      lua_pushinteger(L, 0);
+      L.PushInteger(0);
     end;
     Result := 1;
   end
   else if field = 'lines' then
   begin
-    lua_pushinteger(L, Engine.Output.LineCount);
+    L.PushInteger(Engine.Output.LineCount);
     Result := 1;
   end
   else if field = 'maxlines' then
   begin
-    lua_pushinteger(L, Engine.Output.MaxLines);
+    L.PushInteger(Engine.Output.MaxLines);
     Result := 1;
   end
   else if field = 'margin' then
   begin
-    lua_pushinteger(L, Engine.Output.Margin);
+    L.PushInteger(Engine.Output.Margin);
     Result := 1;
   end;
 end;
@@ -5318,7 +5301,7 @@ begin
   c := L.ArgsCount;
   //Optional trailing boolean: music.mml(song1, song2, ..., true) replays the
   //tune endlessly until music.stop().
-  if (c > 0) and lua_isboolean(L, c) then
+  if (c > 0) and L.IsBoolean(c) then
   begin
     Loop := L.ToBoolean(c);
     c := c - 1;
@@ -5447,7 +5430,7 @@ begin
   try
     if (L.ArgsCount > 0) and not L.IsNil(1) then
     begin
-      if lua_type(L, 1) = LUA_TNUMBER then
+      if L.GetType(1) = LUA_TNUMBER then
       begin
         Freq := Round(L.ToNumber(1));
         Period := 500;
@@ -5455,7 +5438,7 @@ begin
           Period := Round(L.ToNumber(2));
         Success := Engine.SoundPlayFreq(Freq, Period, Obj);
       end
-      else if lua_type(L, 1) = LUA_TSTRING then
+      else if L.GetType(1) = LUA_TSTRING then
       begin
         WaveName := L.ToString(1);
         if ExtractFileExt(WaveName) <> '' then
@@ -5501,7 +5484,7 @@ begin
   c := L.ArgsCount;
   Volume := 1;
   //lua_type, not L.IsString: lua_isstring is true for numbers too.
-  if lua_type(L, 1) = LUA_TSTRING then
+  if L.GetType(1) = LUA_TSTRING then
   begin
     WaveName := L.ToString(1);
     Freq := L.ToNumber(2);
@@ -5555,7 +5538,7 @@ begin
   // sound.loopPitch(rate)          - retune the first voice (the old form).
   //lua_type, not L.IsNumber: a handle is an integer, and a lone rate is a
   //number, so the two forms are told apart by the first argument's type.
-  if lua_type(L, 1) = LUA_TNUMBER then
+  if L.GetType(1) = LUA_TNUMBER then
   begin
     Handle := Round(L.ToNumber(1));
     if L.ArgsCount >= 2 then
@@ -5574,7 +5557,7 @@ var
 begin
   // sound.loopVolume(handle, volume) - set one voice's volume.
   // sound.loopVolume(volume)       - set the first voice's volume.
-  if lua_type(L, 1) = LUA_TNUMBER then
+  if L.GetType(1) = LUA_TNUMBER then
   begin
     Handle := Round(L.ToNumber(1));
     if L.ArgsCount >= 2 then
@@ -5635,7 +5618,7 @@ begin
   //Append a waveform loop to the list and report its handle.
   c := L.ArgsCount;
   Volume := 1;
-  if lua_type(L, 1) = LUA_TSTRING then
+  if L.GetType(1) = LUA_TSTRING then
   begin
     WaveName := L.ToString(1);
     Freq := L.ToNumber(2);
@@ -5722,47 +5705,47 @@ begin
   field := L.ToString(2);
   if field = 'title' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.Title)));
+    L.PushString(RadioPlayer.Title);
     Result := 1;
   end
   else if field = 'station' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.Station)));
+    L.PushString(RadioPlayer.Station);
     Result := 1;
   end
   else if field = 'genre' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.Genre)));
+    L.PushString(RadioPlayer.Genre);
     Result := 1;
   end
   else if field = 'bitrate' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.Bitrate)));
+    L.PushString(RadioPlayer.Bitrate);
     Result := 1;
   end
   else if field = 'url' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.URL)));
+    L.PushString(RadioPlayer.URL);
     Result := 1;
   end
   else if field = 'state' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.StateString)));
+    L.PushString(RadioPlayer.StateString);
     Result := 1;
   end
   else if field = 'error' then
   begin
-    lua_pushstring(L, PAnsiChar(AnsiString(RadioPlayer.Error)));
+    L.PushString(RadioPlayer.Error);
     Result := 1;
   end
   else if field = 'playing' then
   begin
-    lua_pushboolean(L, RadioPlayer.Playing);
+    L.PushBoolean(RadioPlayer.Playing);
     Result := 1;
   end
   else if field = 'buffered' then
   begin
-    lua_pushinteger(L, RadioPlayer.Buffered);
+    L.PushInteger(RadioPlayer.Buffered);
     Result := 1;
   end;
 end;
@@ -5832,17 +5815,17 @@ begin
   field := L.ToString(2);
   if field = 'active' then
   begin
-    lua_pushboolean(L, Spectrum.Active);
+    L.PushBoolean(Spectrum.Active);
     Result := 1;
   end
   else if field = 'bars' then
   begin
-    lua_pushinteger(L, Spectrum.Bars);
+    L.PushInteger(Spectrum.Bars);
     Result := 1;
   end
   else if field = 'visible' then
   begin
-    lua_pushboolean(L, Spectrum.Visible);
+    L.PushBoolean(Spectrum.Visible);
     Result := 1;
   end;
 end;
@@ -6655,13 +6638,13 @@ begin
   if (AScene = nil) or (Lua.State = nil) then
     Exit;
   if AScene.EnterRef <> LUA_NOREF then
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, AScene.EnterRef);
+    Lua.State.Unref(AScene.EnterRef);
   if AScene.UpdateRef <> LUA_NOREF then
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, AScene.UpdateRef);
+    Lua.State.Unref(AScene.UpdateRef);
   if AScene.DrawRef <> LUA_NOREF then
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, AScene.DrawRef);
+    Lua.State.Unref(AScene.DrawRef);
   if AScene.LeaveRef <> LUA_NOREF then
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, AScene.LeaveRef);
+    Lua.State.Unref(AScene.LeaveRef);
   AScene.EnterRef := LUA_NOREF;
   AScene.UpdateRef := LUA_NOREF;
   AScene.DrawRef := LUA_NOREF;
@@ -6685,7 +6668,7 @@ begin
   except
     on E: Exception do
     begin
-      luaL_unref(Lua.State, LUA_REGISTRYINDEX, R.CallbackRef);
+      Lua.State.Unref(R.CallbackRef);
       FConsoleReads.Remove(R);
       R.Free;
       DoError('console.read: ' + E.Message);
@@ -6706,8 +6689,8 @@ begin
     if not R.Reader.AnswerReady then
       Continue;
     Lua.State.PushString(R.Reader.Answer);
-    CallRef(R.CallbackRef, lua_gettop(Lua.State), 1);
-    luaL_unref(Lua.State, LUA_REGISTRYINDEX, R.CallbackRef);
+    CallRef(R.CallbackRef, Lua.State.StackCount, 1);
+    Lua.State.Unref(R.CallbackRef);
     if Engine <> nil then
       Engine.ReleaseWaiting(R.Reader);
     R.Reader.Free;
@@ -6727,7 +6710,7 @@ begin
   begin
     R := TLuaConsoleRead(FConsoleReads[I]);
     if (Lua.State <> nil) and (R.CallbackRef <> LUA_NOREF) then
-      luaL_unref(Lua.State, LUA_REGISTRYINDEX, R.CallbackRef);
+      Lua.State.Unref(R.CallbackRef);
     if Engine <> nil then
       Engine.ReleaseWaiting(R.Reader);
     R.Reader.Free;
@@ -6753,7 +6736,7 @@ begin
     L.SetField(-2, 'name');
     L.PushInteger(Entries[I].Score);
     L.SetField(-2, 'score');
-    lua_rawseti(L, -2, I + 1);
+    L.RawSetI(-2, I + 1);
   end;
 end;
 
@@ -6765,22 +6748,22 @@ var
 begin
   SetLength(Result, 0);
   if AIndex < 0 then
-    AIndex := lua_gettop(L) + AIndex + 1;
-  if not lua_istable(L, AIndex) then
+    AIndex := L.StackCount + AIndex + 1;
+  if not L.IsTable(AIndex) then
     Exit;
-  Base := lua_gettop(L);
-  lua_pushnil(L);
-  while lua_next(L, AIndex) <> 0 do
+  Base := L.StackCount;
+  L.PushNil;
+  while L.Next(AIndex) <> 0 do
   begin
-    Kind := lua_type(L, -1);
+    Kind := L.GetType(-1);
     if (Kind = LUA_TNUMBER) or (Kind = LUA_TSTRING) or (Kind = LUA_TBOOLEAN) then
     begin
       I := Length(Result);
       SetLength(Result, I + 1);
-      if lua_type(L, -2) = LUA_TNUMBER then
+      if L.GetType(-2) = LUA_TNUMBER then
       begin
         Result[I].IsNumberKey := True;
-        Result[I].NumberKey := lua_tonumber(L, -2);
+        Result[I].NumberKey := L.ToNumber(-2);
       end
       else
       begin
@@ -6791,7 +6774,7 @@ begin
         LUA_TNUMBER:
           begin
             Result[I].IsNumber := True;
-            Result[I].Number := lua_tonumber(L, -1);
+            Result[I].Number := L.ToNumber(-1);
           end;
         LUA_TSTRING:
           begin
@@ -6799,33 +6782,33 @@ begin
             Result[I].Text := L.ToString(-1);
           end;
         LUA_TBOOLEAN:
-          if lua_toboolean(L, -1) then
+          if L.ToBoolean(-1) then
             Result[I].BoolValue := True
           else
             Result[I].BoolValue := False;
       end;
     end;
-    lua_pop(L, 1); //pop the value, keep the key for lua_next
+    L.Pop(1); //pop the value, keep the key for lua_next
   end;
-  lua_settop(L, Base);
+  L.SetTop(Base);
 end;
 
 procedure PushStateValue(L: Plua_State; const AField: TTyroStateField);
 begin
   if AField.IsNumber then
-    lua_pushnumber(L, AField.Number)
+    L.PushNumber(AField.Number)
   else if AField.IsString then
-    lua_pushstring(L, PUTF8Char(UTF8String(AField.Text)))
+    L.PushString(AField.Text)
   else
-    lua_pushboolean(L, LongBool(AField.BoolValue));
+    L.PushBoolean(LongBool(AField.BoolValue));
 end;
 
 procedure PushStateKey(L: Plua_State; const AField: TTyroStateField);
 begin
   if AField.IsNumberKey then
-    lua_pushnumber(L, AField.NumberKey)
+    L.PushNumber(AField.NumberKey)
   else
-    lua_pushstring(L, PUTF8Char(UTF8String(AField.TextKey)));
+    L.PushString(AField.TextKey);
 end;
 
 procedure PushStateFields(L: Plua_State; const AFields: TTyroStateFields);
@@ -6837,7 +6820,7 @@ begin
   begin
     PushStateKey(L, AFields[I]);
     PushStateValue(L, AFields[I]);
-    lua_settable(L, -3);
+    L.SetTable(-3);
   end;
 end;
 
@@ -6847,14 +6830,14 @@ var
   I: Integer;
 begin
   if AIndex < 0 then
-    AIndex := lua_gettop(L) + AIndex + 1;
-  if not lua_istable(L, AIndex) then
+    AIndex := L.StackCount + AIndex + 1;
+  if not L.IsTable(AIndex) then
     Exit;
   for I := 0 to High(AFields) do
   begin
     PushStateKey(L, AFields[I]);
     PushStateValue(L, AFields[I]);
-    lua_settable(L, AIndex);
+    L.SetTable(AIndex);
   end;
 end;
 
@@ -6876,11 +6859,11 @@ end;
 
 function TLuaScript.StateRemember_func(L: Plua_State): integer; cdecl;
 begin
-  if not lua_istable(L, 1) then
+  if not L.IsTable(1) then
     L.PushBoolean(False)
   else
   begin
-    Engine.State.Remember(lua_topointer(L, 1), ReadStateFields(L, 1));
+    Engine.State.Remember(L.ToPointer(1), ReadStateFields(L, 1));
     L.PushBoolean(True);
   end;
   Result := 1;
@@ -6890,8 +6873,8 @@ function TLuaScript.StateUndo_func(L: Plua_State): integer; cdecl;
 var
   Fields: TTyroStateFields;
 begin
-  if (not lua_istable(L, 1)) or
-    (not Engine.State.Undo(lua_topointer(L, 1), ReadStateFields(L, 1), Fields)) then
+  if (not L.IsTable(1)) or
+    (not Engine.State.Undo(L.ToPointer(1), ReadStateFields(L, 1), Fields)) then
     L.PushBoolean(False)
   else
   begin
@@ -6903,8 +6886,8 @@ end;
 
 function TLuaScript.StateCount_func(L: Plua_State): integer; cdecl;
 begin
-  if lua_istable(L, 1) then
-    L.PushInteger(Engine.State.Count(lua_topointer(L, 1)))
+  if L.IsTable(1) then
+    L.PushInteger(Engine.State.Count(L.ToPointer(1)))
   else
     L.PushInteger(0);
   Result := 1;
@@ -6912,8 +6895,8 @@ end;
 
 function TLuaScript.StateClear_func(L: Plua_State): integer; cdecl;
 begin
-  if lua_istable(L, 1) then
-    Engine.State.Clear(lua_topointer(L, 1));
+  if L.IsTable(1) then
+    Engine.State.Clear(L.ToPointer(1));
   L.PushBoolean(True);
   Result := 1;
 end;
@@ -7012,12 +6995,12 @@ begin
   for j := 0 to High(cFields) do
   begin
     Field := cFields[j];
-    lua_getfield(L, 2, PUTF8Char(UTF8String(Field)));
-    if lua_isfunction(L, -1) then
-      Ref := luaL_ref(L, LUA_REGISTRYINDEX)
+    L.GetField(2, Field);
+    if L.IsFunction(-1) then
+      Ref := L.Ref
     else
     begin
-      lua_pop(L, 1);
+      L.Pop(1);
       Ref := LUA_NOREF;
     end;
     case j of
@@ -7057,7 +7040,7 @@ begin
     for i := 0 to Names.Count - 1 do
     begin
       L.PushString(Names[i]);
-      lua_rawseti(L, -2, i + 1);
+      L.RawSetI(-2, i + 1);
     end;
     Result := 1;
   finally
@@ -7114,7 +7097,7 @@ begin
   if (S = nil) or (Lua.State = nil) then
     Exit;
   L := Lua.State;
-  Count := lua_gettop(L) - 1; //arg 1 is the name the script passed to go()
+  Count := L.StackCount - 1; //arg 1 is the name the script passed to go()
   if Count < 0 then
     Count := 0;
   CallRef(S.EnterRef, 2, Count);
@@ -7126,7 +7109,7 @@ var
 begin
   S := FindScene(AName);
   if (S <> nil) and (Lua.State <> nil) then
-    CallRef(S.LeaveRef, lua_gettop(Lua.State) + 1, 0);
+    CallRef(S.LeaveRef, Lua.State.StackCount + 1, 0);
 end;
 
 procedure TLuaScript.SceneUpdate(const AName: string; AContext: Pointer;
@@ -7138,7 +7121,7 @@ begin
   if (S = nil) or (Lua.State = nil) then
     Exit;
   Lua.State.PushNumber(ADeltaTime);
-  CallRef(S.UpdateRef, lua_gettop(Lua.State), 1);
+  CallRef(S.UpdateRef, Lua.State.StackCount, 1);
 end;
 
 procedure TLuaScript.SceneDraw(const AName: string; AContext: Pointer);
@@ -7147,7 +7130,7 @@ var
 begin
   S := FindScene(AName);
   if (S <> nil) and (Lua.State <> nil) then
-    CallRef(S.DrawRef, lua_gettop(Lua.State) + 1, 0);
+    CallRef(S.DrawRef, Lua.State.StackCount + 1, 0);
 end;
 
 function TLuaScript.Clock_func(L: Plua_State): integer; cdecl;
@@ -7227,10 +7210,7 @@ end;
 // null-terminated PChar and would cut the string at the first #0.
 procedure PushBytes(L: PLua_State; const AData: AnsiString);
 begin
-  if Length(AData) > 0 then
-    lua_pushlstring(L, PUTF8Char(PAnsiChar(@AData[1])), Length(AData))
-  else
-    lua_pushstring(L, PUTF8Char(''));
+  L.PushLString(AData);
 end;
 
 // Drops the ACount values Lua passed in as arguments, so a function that built
@@ -7258,7 +7238,7 @@ end;
 //so both spellings read the same values.
 function TLuaFile.FirstArgIndex(L: PLua_State): Integer;
 begin
-  if lua_rawequal(L, 1, 2) then
+  if L.RawEqual(1, 2) then
     Result := 3
   else
     Result := 2;
@@ -7536,7 +7516,7 @@ begin
     //when another argument follows it, which is a test on the index, not on the
     //number's value: f.write(3, "abcdef") has 3 = ArgsCount but still means
     //"write 3 bytes of the string".
-    if (i = first) and (lua_type(L, i) = LUA_TNUMBER) and (i < L.ArgsCount) then
+    if (i = first) and (L.GetType(i) = LUA_TNUMBER) and (i < L.ArgsCount) then
     begin
       Inc(i); //now on the string that follows the count
       Buf := Buf + Copy(AnsiString(L.ToString(i)), 1, Integer(L.ToInteger(first)));
@@ -7654,7 +7634,7 @@ begin
   L.PushValue(idx); //[.., iterator, iterator] a copy to read the field from
   L.GetField(L.ArgsCount, 'linesnext'); //[.., iterator, iterator, step]
   L.Remove(L.ArgsCount - 1); //[.., iterator, step] drop the copy
-  lua_insert(L, idx); //[.., step, iterator] the step function has to come first
+  L.Insert(idx); //[.., step, iterator] the step function has to come first
   L.PushInteger(0); //[.., step, iterator, 0] the control variable
   PopArgs(L, base); //[step, iterator, 0]
   Result := 3;
@@ -7846,22 +7826,21 @@ begin
   end;
 
   //already run? the cached value is the answer, as it is with the stock loader
-  lua_getfield(L, LUA_REGISTRYINDEX, PUTF8Char(cRequireCache)); //[cache]
-  lua_pushstring(L, PUTF8Char(UTF8String(Resolved))); //[cache, path]
-  lua_rawget(L, -2); //[cache, value]
-  if not lua_isnil(L, -1) then
+  L.GetRegistry(string(UTF8String(cRequireCache))); //[cache]
+  L.PushString(Resolved); //[cache, path]
+  L.RawGet(-2); //[cache, value]
+  if not L.IsNil(-1) then
   begin
     Result := 1;
     Exit;
   end;
-  lua_pop(L, 2); //[]
+  L.Pop(2); //[]
 
-  if luaL_loadfile(L, PUTF8Char(UTF8String(Resolved))) <> LUA_OK then
+  if not L.LoadFile(Resolved, aMsg) then
   begin
-    //the loader left its message on the stack; hand it back the way the stock
+    //LoadFile already popped its message; hand it back the way the stock
     //require does, nil plus a message
-    aMsg := 'require: ' + aName + ': ' + L.ToString(-1);
-    L.Pop(1);
+    aMsg := 'require: ' + aName + ': ' + aMsg;
     L.PushNil;
     L.PushString(aMsg);
     Exit(2);
@@ -7869,8 +7848,8 @@ begin
   //The stock require calls the chunk with the module name as its argument.
   //Use pcall: a module that calls error() must not longjmp past these managed
   //Pascal locals (aName, Resolved, aMsg); return nil + message like the loader.
-  lua_pushstring(L, PUTF8Char(UTF8String(aName))); //[chunk, name]
-  if lua_pcall(L, 1, 1, 0) <> LUA_OK then //[error]
+  L.PushString(aName); //[chunk, name]
+  if L.PCall(1, 1, 0) <> LUA_OK then //[error]
   begin
     aMsg := 'require: ' + aName + ': ' + L.ToString(-1);
     L.Pop(1);
@@ -7880,15 +7859,15 @@ begin
   end;
   //[value]
 
-  if lua_isnil(L, -1) then
+  if L.IsNil(-1) then
     //a module that returns nothing runs again on the next require, as before
     L.Pop(1)
   else
   begin
-    lua_getfield(L, LUA_REGISTRYINDEX, PUTF8Char(cRequireCache)); //[value, cache]
-    lua_pushstring(L, PUTF8Char(UTF8String(Resolved))); //[value, cache, path]
-    lua_pushvalue(L, -3); //[value, cache, path, value]
-    lua_rawset(L, -3); //cache[path] = value -> [value, cache]
+    L.GetRegistry(string(UTF8String(cRequireCache))); //[value, cache]
+    L.PushString(Resolved); //[value, cache, path]
+    L.PushValue(-3); //[value, cache, path, value]
+    L.RawSet(-3); //cache[path] = value -> [value, cache]
     L.Pop(1); //[value]
   end;
   Result := 1;
@@ -7947,23 +7926,23 @@ begin
   else if AValue is TDON_Object then
   begin
     Obj := TDON_Object(AValue);
-    lua_createtable(L, 0, Obj.Count);
+    L.CreateTable(0, Obj.Count);
     for i := 0 to Obj.Count - 1 do
     begin
-      lua_pushstring(L, PUTF8Char(UTF8String(Obj.Pairs[i].Name)));
+      L.PushString(Obj.Pairs[i].Name);
       PushDonValue(L, Obj.Pairs[i].Value);
-      lua_rawset(L, -3);
+      L.RawSet(-3);
     end;
   end
   else if AValue is TDON_Array then
   begin
     Arr := TDON_Array(AValue);
-    lua_createtable(L, Arr.Count, 0);
+    L.CreateTable(Arr.Count, 0);
     for i := 0 to Arr.Count - 1 do
     begin
-      lua_pushinteger(L, i + 1);
+      L.PushInteger(i + 1);
       PushDonValue(L, Arr.Item[i]);
-      lua_rawset(L, -3);
+      L.RawSet(-3);
     end;
   end
   else if AValue is TDON_Number then
@@ -8017,9 +7996,9 @@ var
   v: Double;
   aSettings: TFormatSettings;
 begin
-  if lua_isinteger(L, AIdx) then
-    Exit(IntToStr(lua_tointeger(L, AIdx)));
-  v := lua_tonumber(L, AIdx);
+  if L.IsInteger(AIdx) then
+    Exit(IntToStr(L.ToInt64(AIdx)));
+  v := L.ToNumber(AIdx);
   if (v <> v) or ((v <> 0) and (v = v + v)) then
     Exit('null'); //NaN, +Inf, -Inf
   aSettings := FormatSettings;
@@ -8050,15 +8029,15 @@ begin
     Exit;
   end;
   if AIdx < 0 then
-    absIdx := lua_gettop(L) + AIdx + 1
+    absIdx := L.StackCount + AIdx + 1
   else
     absIdx := AIdx;
-  tt := lua_type(L, absIdx);
+  tt := L.GetType(absIdx);
   case tt of
     LUA_TNONE, LUA_TNIL:
       AOut := AOut + 'null';
     LUA_TBOOLEAN:
-      if lua_toboolean(L, absIdx) then
+      if L.ToBoolean(absIdx) then
         AOut := AOut + 'true'
       else
         AOut := AOut + 'false';
@@ -8068,7 +8047,7 @@ begin
       JsonAppendEscaped(AOut, L.ToString(absIdx));
     LUA_TTABLE:
     begin
-      p := lua_topointer(L, absIdx);
+      p := L.ToPointer(absIdx);
       if AVisited.IndexOf(p) >= 0 then
       begin
         AError := 'circular reference';
@@ -8078,14 +8057,14 @@ begin
       try
         //A plain 1..n sequence is an array; a hole, or any key riding
         //beside the sequence, makes the whole table an object instead.
-        n := Integer(lua_rawlen(L, absIdx));
+        n := Integer(L.RawLength(absIdx));
         IsArray := n > 0;
         if IsArray then
           for i := 1 to n do
           begin
-            lua_rawgeti(L, absIdx, i);
-            IsNil := lua_isnil(L, -1);
-            lua_pop(L, 1);
+            L.RawGetI(absIdx, i);
+            IsNil := L.IsNil(-1);
+            L.Pop(1);
             if IsNil then
             begin
               IsArray := False;
@@ -8095,11 +8074,11 @@ begin
         if IsArray then
         begin
           count := 0;
-          lua_pushnil(L);
-          while lua_next(L, absIdx) <> 0 do
+          L.PushNil;
+          while L.Next(absIdx) <> 0 do
           begin
             Inc(count);
-            lua_pop(L, 1);
+            L.Pop(1);
           end;
           if count <> n then
             IsArray := False;
@@ -8111,15 +8090,15 @@ begin
           begin
             if i > 1 then
               AOut := AOut + ',';
-            lua_rawgeti(L, absIdx, i);
+            L.RawGetI(absIdx, i);
             try
-              tt := lua_type(L, -1);
+              tt := L.GetType(-1);
               if (tt = LUA_TFUNCTION) or (tt = LUA_TUSERDATA) or (tt = LUA_TTHREAD) then
                 AOut := AOut + 'null' //a hole the script left, as JSON sees it
               else if not EncodeJsonValue(L, -1, AOut, AVisited, ADepth + 1, AError) then
                 Exit;
             finally
-              lua_pop(L, 1);
+              L.Pop(1);
             end;
           end;
           AOut := AOut + ']';
@@ -8128,25 +8107,25 @@ begin
         begin
           AOut := AOut + '{';
           first := True;
-          lua_pushnil(L); //the first key
-          while lua_next(L, absIdx) <> 0 do
+          L.PushNil; //the first key
+          while L.Next(absIdx) <> 0 do
           begin
             //key at -2, value at -1
             key := '';
-            case lua_type(L, -2) of
+            case L.GetType(-2) of
               LUA_TSTRING:
                 key := L.ToString(-2);
               LUA_TNUMBER:
                 key := JsonNumberText(L, -2);
               LUA_TBOOLEAN:
-                if lua_toboolean(L, -2) then
+                if L.ToBoolean(-2) then
                   key := 'true'
                 else
                   key := 'false';
             end;
             if key <> '' then
             begin
-              tt := lua_type(L, -1);
+              tt := L.GetType(-1);
               if (tt = LUA_TFUNCTION) or (tt = LUA_TUSERDATA) or (tt = LUA_TTHREAD) then
                 key := '' //members without a JSON value are left out
               else
@@ -8161,7 +8140,7 @@ begin
                   Exit;
               end;
             end;
-            lua_pop(L, 1); //pop the value, keep the key for the next lua_next
+            L.Pop(1); //pop the value, keep the key for the next lua_next
           end;
           AOut := AOut + '}';
         end;
@@ -8170,7 +8149,7 @@ begin
       end;
     end;
   else
-    AError := 'cannot encode ' + string(lua_typename(L, tt));
+    AError := 'cannot encode ' + string(L.TypeNameOfType(tt));
     Exit;
   end;
   Result := True;
@@ -8186,11 +8165,11 @@ var
   tt: Integer;
 begin
   AJson := '';
-  tt := lua_type(L, AIdx);
+  tt := L.GetType(AIdx);
   if (tt = LUA_TFUNCTION) or (tt = LUA_TUSERDATA) or (tt = LUA_TTHREAD) or
     (tt = LUA_TLIGHTUSERDATA) then
   begin
-    AError := 'cannot encode ' + string(lua_typename(L, tt));
+    AError := 'cannot encode ' + string(L.TypeNameOfType(tt));
     Exit(False);
   end;
   Visited := TList<Pointer>.Create;
@@ -8442,15 +8421,15 @@ var
 begin
   FileName := IncludePathDelimiter(Res.WorkPath) + 'save.json';
   // the cached document and the mtime it was read at
-  HasDoc := lua_rawgetp(L, LUA_REGISTRYINDEX, @SaveDocKey) = LUA_TTABLE;
+  HasDoc := L.GetRegistryPointer(@SaveDocKey) = LUA_TTABLE;
   Age := -2;
-  if lua_rawgetp(L, LUA_REGISTRYINDEX, @SaveAgeKey) = LUA_TNUMBER then
-    Age := lua_tointeger(L, -1);
-  lua_pop(L, 1); // stamp
+  if L.GetRegistryPointer(@SaveAgeKey) = LUA_TNUMBER then
+    Age := L.ToInt64(-1);
+  L.Pop(1); // stamp
   if HasDoc and (Age = FileAge(FileName)) then
     Exit; // the document on the stack is fresh (-2 matches nothing: rebuild)
   if HasDoc then
-    lua_pop(L, 1); // stale (or deliberately invalidated) document
+    L.Pop(1); // stale (or deliberately invalidated) document
   // (Re)build: the JSON object in the file, or an empty page. The read is
   // done here rather than through LoadJson_func because that helper reads its
   // file name at absolute index 1, which belongs to the calling script.
@@ -8478,11 +8457,11 @@ begin
     end;
   end;
   if not HasDoc then
-    lua_newtable(L);
-  lua_pushvalue(L, -1); // keep a copy: publishing pops the stack slot
-  lua_rawsetp(L, LUA_REGISTRYINDEX, @SaveDocKey); // publish the document
-  lua_pushinteger(L, Age);
-  lua_rawsetp(L, LUA_REGISTRYINDEX, @SaveAgeKey); // and its stamp
+    L.NewTable;
+  L.PushValue(-1); // keep a copy: publishing pops the stack slot
+  L.SetRegistryPointer(@SaveDocKey); // publish the document
+  L.PushInteger(Age);
+  L.SetRegistryPointer(@SaveAgeKey); // and its stamp
 end;
 
 //InvalidateSaveCache: called by savejson/loadjson when the file they touched
@@ -8496,8 +8475,8 @@ begin
   if SameFileName(AResolved,
     ExpandFileName(IncludePathDelimiter(Res.WorkPath) + 'save.json')) then
   begin
-    lua_pushinteger(L, -2);
-    lua_rawsetp(L, LUA_REGISTRYINDEX, @SaveAgeKey);
+    L.PushInteger(Int64(-2));
+    L.SetRegistryPointer(@SaveAgeKey);
   end;
 end;
 
@@ -8519,7 +8498,7 @@ begin
     Exit(2);
   end;
   Key := L.ToString(1);
-  if (L.ArgsCount >= 2) and (lua_type(L, 2) <> LUA_TNIL) then
+  if (L.ArgsCount >= 2) and (L.GetType(2) <> LUA_TNIL) then
   begin
     // probe the value once: a function is not JSON and never lands on disk
     if not LuaValueToJson(L, 2, Json, Err) then
@@ -8531,12 +8510,12 @@ begin
   end;
   try
     GetSaveDoc(L);
-    lua_replace(L, 1); // the document at index 1, whatever else was on the stack
+    L.Replace(1); // the document at index 1, whatever else was on the stack
     if L.ArgsCount >= 2 then
       L.PushValue(2) // even a bare nil: setfield then deletes the key
     else
-      lua_pushnil(L);
-    lua_setfield(L, 1, PUTF8Char(UTF8String(Key)));
+      L.PushNil;
+    L.SetField(1, Key);
     FileName := IncludePathDelimiter(Res.WorkPath) + 'save.json';
     Wrote := False;
     try
@@ -8549,7 +8528,7 @@ begin
         Err := E.Message;
     end;
   finally
-    lua_settop(L, 0);
+    L.SetTop(0);
   end;
   if not Wrote then
   begin
@@ -8558,8 +8537,8 @@ begin
     Exit(2);
   end;
   // our own write must not look like a foreign edit to the next call
-  lua_pushinteger(L, FileAge(FileName));
-  lua_rawsetp(L, LUA_REGISTRYINDEX, @SaveAgeKey);
+  L.PushInteger(FileAge(FileName));
+  L.SetRegistryPointer(@SaveAgeKey);
   L.PushBoolean(True);
   Result := 1;
 end;
@@ -8580,12 +8559,12 @@ begin
   end;
   Key := L.ToString(1);
   GetSaveDoc(L);
-  lua_replace(L, 1); // the document takes the key's slot
-  if lua_getfield(L, 1, PUTF8Char(UTF8String(Key))) = LUA_TNIL then
-    lua_settop(L, 0)
+  L.Replace(1); // the document takes the key's slot
+  if L.GetField(1, Key) = LUA_TNIL then
+    L.SetTop(0)
   else
-    lua_replace(L, 1);
-  lua_settop(L, 1);
+    L.Replace(1);
+  L.SetTop(1);
   Result := 1;
 end;
 
@@ -8600,13 +8579,13 @@ begin
   cbIdx := 0;
   //console.read([prompt,] fn) keeps the game running and calls fn(answer)
   //on a later engine frame. Without a callback the old blocking form stays.
-  if (c > 0) and lua_isfunction(L, c) then
+  if (c > 0) and L.IsFunction(c) then
   begin
     cbIdx := c;
     if (c > 1) and L.IsString(1) then
       s := L.ToString(1);
   end
-  else if (c >= 2) and lua_isfunction(L, 2) then
+  else if (c >= 2) and L.IsFunction(2) then
   begin
     cbIdx := 2;
     s := L.ToString(1);
@@ -8616,8 +8595,8 @@ begin
 
   if cbIdx > 0 then
   begin
-    lua_pushvalue(L, cbIdx);
-    Ref := luaL_ref(L, LUA_REGISTRYINDEX);
+    L.PushValue(cbIdx);
+    Ref := L.Ref;
     FScript.QueueConsoleRead(s, Ref);
     L.PushBoolean(True);
     Exit(1);
@@ -8762,7 +8741,7 @@ end;
 function SpriteArgBase(L: Plua_State): Integer;
 begin
   if (L.ArgsCount >= 2) and L.IsTable(1) and L.IsTable(2) and
-    lua_rawequal(L, 1, 2) then
+    L.RawEqual(1, 2) then
     Result := 3
   else
     Result := 2;
@@ -8774,31 +8753,31 @@ end;
 // always win over same-named class fields and internal calls stay intact.
 procedure LuaCopyClassFields(L: Plua_State; AAbsIdx, ASrcIdx: Integer);
 var
-  s: PChar;
+  s: string;
 begin
-  lua_pushnil(L);
-  while lua_next(L, ASrcIdx) <> 0 do
+  L.PushNil;
+  while L.Next(ASrcIdx) <> 0 do
   begin
     // stack: [..., key, val]
-    if lua_type(L, -2) = LUA_TSTRING then
+    if L.GetType(-2) = LUA_TSTRING then
     begin
-      s := PChar(lua_tostring(L, -2));
-      if (s <> nil) and not ((s[0] = '_') and (s[1] = '_')) then
+      s := L.ToString(-2);
+      if (s <> '') and (Copy(s, 1, 2) <> '__') then
       begin
-        lua_pushvalue(L, -2); // key
-        lua_rawget(L, AAbsIdx);
-        if lua_isnil(L, -1) then
+        L.PushValue(-2); // key
+        L.RawGet(AAbsIdx);
+        if L.IsNil(-1) then
         begin
-          lua_pop(L, 1);
-          lua_pushvalue(L, -2); // key
-          lua_pushvalue(L, -2); // val
-          lua_rawset(L, AAbsIdx);
+          L.Pop(1);
+          L.PushValue(-2); // key
+          L.PushValue(-2); // val
+          L.RawSet(AAbsIdx);
         end
         else
-          lua_pop(L, 1);
+          L.Pop(1);
       end;
     end;
-    lua_pop(L, 1); // pop val, keep key for the next lua_next
+    L.Pop(1); // pop val, keep key for the next lua_next
   end;
 end;
 
@@ -8813,14 +8792,14 @@ procedure TLuaSprite.InitSpriteTable(L: Plua_State; AIdx: Integer; AHandle: Inte
 var
   absIdx, depth: Integer;
 begin
-  absIdx := lua_absindex(L, AIdx);
+  absIdx := L.AbsIndex(AIdx);
 
   // A Pluto instance carries a class metatable; keep it alive on the stack
   // while the property metatable replaces it, then copy from it at the end.
   // A plain table (sprites.new path) has none, so push a nil sentinel and the
   // walk below simply stops.
-  if lua_getmetatable(L, absIdx) = 0 then
-    lua_pushnil(L);
+  if L.GetMetaTable(absIdx) = 0 then
+    L.PushNil;
 
   // Push duplicate at top of stack because L.Register() expects the target table
   // at -1 and -2.
@@ -8864,22 +8843,22 @@ begin
   if AHandle > cSpriteInvalid then
   begin
     L.PushValue(-1); // duplicate the sprite table
-    lua_rawseti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + AHandle);
+    L.SetRegistryRef(cSpriteRegistryBase + AHandle);
   end;
 
   L.Pop(2); // pop the two working duplicates, the old metatable stays on top
 
   // walk the old class chain and copy its fields onto the instance
   depth := 0;
-  while (depth < 4) and lua_istable(L, -1) do
+  while (depth < 4) and L.IsTable(-1) do
   begin
-    LuaCopyClassFields(L, absIdx, lua_absindex(L, -1));
-    lua_pushliteral(L, PUTF8Char('__index'));
-    lua_rawget(L, -2);
-    lua_remove(L, -2); // drop the current table, keep its chain target
+    LuaCopyClassFields(L, absIdx, L.AbsIndex(-1));
+    L.PushString('__index');
+    L.RawGet(-2);
+    L.Remove(-2); // drop the current table, keep its chain target
     Inc(depth);
   end;
-  lua_pop(L, 1); // pop the chain end (nil or non-table)
+  L.Pop(1); // pop the chain end (nil or non-table)
 end;
 
 // Push the global `Sprite` class table onto the stack so scripts can use Pluto's
@@ -8977,9 +8956,9 @@ begin
       begin
         L.PushString('__handle');
         L.PushInteger(handle);
-        lua_rawset(L, b - 1);
+        L.RawSet(b - 1);
         L.PushValue(b - 1);
-        lua_rawseti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + handle);
+        L.SetRegistryRef(cSpriteRegistryBase + handle);
         if aScriptFile <> '' then
         begin
           ScriptObj := TLoadSpriteScriptObject.Create(Script, handle, aScriptFile);
@@ -9009,8 +8988,8 @@ end;
 // use this so every lookup of a sprite returns the very same table.
 function TLuaSprite.PushExisting(L: Plua_State; AHandle: Integer): Integer;
 begin
-  lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + AHandle);
-  if lua_istable(L, -1) then
+  L.GetRegistryRef(cSpriteRegistryBase + AHandle);
+  if L.IsTable(-1) then
     Exit(1);
   L.Pop(1);
   Result := RegisterSprite(AHandle);
@@ -9329,16 +9308,16 @@ begin
   I := 1;
   while True do
   begin
-    lua_rawgeti(L, 2, I);
+    L.RawGetI(2, I);
     if not L.IsNumber(-1) then
     begin
-      lua_pop(L, 1);
+      L.Pop(1);
       Break;
     end;
     N := Length(Pts);
     SetLength(Pts, N + 1);
     Pts[N] := L.ToInteger(-1);
-    lua_pop(L, 1);
+    L.Pop(1);
     Inc(I);
   end;
   if Length(Pts) < 6 then
@@ -9406,60 +9385,60 @@ begin
     Sheet := TLuaImage.Create('', Script, CreateObj.Canvas);
     FItems.Add(Sheet);
     Sheet.RegisterImage(FItems.Count - 1, ''); //[.., sheet]
-    SheetIdx := lua_gettop(L); //absolute index of the new sheet table
-    if not lua_isfunction(L, 6) then
+    SheetIdx := L.StackCount; //absolute index of the new sheet table
+    if not L.IsFunction(6) then
     begin
       L.PushNil;
       L.PushString('images.atlas: last argument must be a function');
       Exit(2);
     end;
-    lua_pushvalue(L, 6);
-    Ref := luaL_ref(L, LUA_REGISTRYINDEX);
+    L.PushValue(6);
+    Ref := L.Ref;
 
     for I := 0 to aCount - 1 do
     begin
-      lua_pushvalue(L, SheetIdx);
-      lua_pushinteger(L, I);
-      lua_pushinteger(L, I * aW);
-      FScript.CallRef(Ref, lua_gettop(L) - 2, 3);
+      L.PushValue(SheetIdx);
+      L.PushInteger(I);
+      L.PushInteger(I * aW);
+      FScript.CallRef(Ref, L.StackCount - 2, 3);
     end;
 
-    lua_createtable(L, aCount, 0);
-    FramesIdx := lua_gettop(L);
+    L.CreateTable(aCount, 0);
+    FramesIdx := L.StackCount;
     for I := 0 to aCount - 1 do
     begin
-      lua_createtable(L, 0, 6);
-      lua_pushvalue(L, SheetIdx);
-      lua_setfield(L, -2, 'image');
-      lua_pushstring(L, PUTF8Char('f' + IntToStr(I)));
-      lua_setfield(L, -2, 'name');
-      lua_pushinteger(L, I * aW); lua_setfield(L, -2, 'x');
-      lua_pushinteger(L, 0); lua_setfield(L, -2, 'y');
-      lua_pushinteger(L, aW); lua_setfield(L, -2, 'w');
-      lua_pushinteger(L, aH); lua_setfield(L, -2, 'h');
-      lua_pushnumber(L, aDuration); lua_setfield(L, -2, 'duration');
-      lua_rawseti(L, FramesIdx, I + 1);
+      L.CreateTable(0, 6);
+      L.PushValue(SheetIdx);
+      L.SetField(-2, 'image');
+      L.PushString('f' + IntToStr(I));
+      L.SetField(-2, 'name');
+      L.PushInteger(I * aW); L.SetField(-2, 'x');
+      L.PushInteger(0); L.SetField(-2, 'y');
+      L.PushInteger(aW); L.SetField(-2, 'w');
+      L.PushInteger(aH); L.SetField(-2, 'h');
+      L.PushNumber(aDuration); L.SetField(-2, 'duration');
+      L.RawSetI(FramesIdx, I + 1);
     end;
-    lua_pushvalue(L, FramesIdx);
-    lua_replace(L, 2); //SaveSprite_func reads its frame table from index 2
+    L.PushValue(FramesIdx);
+    L.Replace(2); //SaveSprite_func reads its frame table from index 2
     SaveRes := SaveSprite_func(L);
     //A C function must leave exactly its result values on the stack; the
     //helper pushed sheet/frame tables above the results.
     if SaveRes = 1 then
     begin
       Ok := L.ToBoolean(-1);
-      lua_settop(L, 0);
+      L.SetTop(0);
       L.PushBoolean(Ok);
     end
     else
     begin
       aMsg := L.ToString(-1);
-      lua_settop(L, 0);
+      L.SetTop(0);
       L.PushNil;
       L.PushString(aMsg);
     end;
     Result := SaveRes;
-    luaL_unref(L, LUA_REGISTRYINDEX, Ref);
+    L.Unref(Ref);
   finally
     CreateObj.Free;
   end;
@@ -9477,7 +9456,7 @@ begin
     idx := L.ToInteger(-1)
   else
     idx := -1;
-  lua_pop(L, 1);
+  L.Pop(1);
   if idx >= 0 then
     Result := Items[idx];
 end;
@@ -9594,7 +9573,7 @@ begin
         //push in the order the caller reads them: [w][h][data]
         L.PushInteger(W);
         L.PushInteger(H);
-        lua_pushlstring(L, Buffer, Size);
+        L.PushLStringData(Buffer, Size);
         Result := 3;
       finally
         FreeMem(Buffer);
@@ -9667,7 +9646,7 @@ var
       Result := L.ToInteger(-1)
     else
       Result := ADefault;
-    lua_pop(L, 1);
+    L.Pop(1);
   end;
 
 begin
@@ -9684,7 +9663,7 @@ begin
     L.PushString('images.savesprite: needs a list of frames');
     Exit(2);
   end;
-  n := Integer(lua_rawlen(L, 2));
+  n := Integer(L.RawLength(2));
   if n < 1 then
   begin
     L.PushNil;
@@ -9699,15 +9678,15 @@ begin
   SetLength(Frames, n);
   for i := 1 to n do
   begin
-    lua_rawgeti(L, 2, i);
-    frTop := lua_gettop(L);
-    Ok := lua_istable(L, frTop);
+    L.RawGetI(2, i);
+    frTop := L.StackCount;
+    Ok := L.IsTable(frTop);
     if Ok then
     begin
       //all frames share the one sheet the first frame names
       L.GetField(frTop, 'image');
       Cur := SheetArg(L, -1);
-      lua_pop(L, 1);
+      L.Pop(1);
       if Cur = nil then
         Ok := False
       else if Sheet = nil then
@@ -9716,11 +9695,11 @@ begin
         L.GetField(frTop, 'image');
         L.GetField(-1, 'width');
         sw := L.ToInteger(-1);
-        lua_pop(L, 2);
+        L.Pop(2);
         L.GetField(frTop, 'image');
         L.GetField(-1, 'height');
         sh := L.ToInteger(-1);
-        lua_pop(L, 2);
+        L.Pop(2);
       end
       else if Sheet <> Cur then
         Ok := False; //one atlas, one paint sheet
@@ -9731,7 +9710,7 @@ begin
       L.GetField(frTop, 'name');
       if L.IsString(-1) then
         Frames[i - 1].Name := L.ToString(-1);
-      lua_pop(L, 1);
+      L.Pop(1);
       if Frames[i - 1].Name = '' then
         Frames[i - 1].Name := 'frame' + IntToStr(i - 1);
       Frames[i - 1].X := NumField('x', 0);
@@ -9745,7 +9724,7 @@ begin
         or (Frames[i - 1].Y + Frames[i - 1].H > sh) then
         Ok := False;
     end;
-    lua_settop(L, frTop - 1); //drop the frame table
+    L.SetTop(frTop - 1); //drop the frame table
     if not Ok then
     begin
       L.PushNil;
@@ -9828,7 +9807,7 @@ begin
     else
     begin
       // the batch form: puffs = Sprites.puff("cloud", 128, 40)
-      lua_createtable(L, Length(PuffObj.Handles), 0);
+      L.CreateTable(Length(PuffObj.Handles), 0);
       for I := 0 to High(PuffObj.Handles) do
       begin
         handle := PuffObj.Handles[I];
@@ -9841,7 +9820,7 @@ begin
           aOne := aName + IntToStr(I + 1);
           PushNamed(aOne);
         end;
-        lua_rawseti(L, -2, I + 1);
+        L.RawSetI(-2, I + 1);
       end;
       Result := 1;
     end;
@@ -9908,14 +9887,14 @@ end;
 function GetSpriteHandle(L: Plua_State; idx: integer): integer;
 begin
   L.PushString('__handle');
-  lua_rawget(L, idx);
+  L.RawGet(idx);
   Result := L.PopInteger;
 end;
 
 function GetControlTableHandle(L: Plua_State; idx: integer): integer;
 begin
   L.PushString('__handle');
-  lua_rawget(L, idx);
+  L.RawGet(idx);
   Result := L.PopInteger;
 end;
 
@@ -9923,7 +9902,7 @@ end;
 function GetTileHandle(L: Plua_State; idx: integer): integer;
 begin
   L.PushString('__handle');
-  lua_rawget(L, idx);
+  L.RawGet(idx);
   Result := L.PopInteger;
 end;
 
@@ -10035,7 +10014,7 @@ function FirstArg(L: PLua_State): Integer;
 begin
   Result := 2;
   if (L.ArgsCount >= 2) and L.IsTable(1) and L.IsTable(2) and
-    lua_rawequal(L, 1, 2) then
+    L.RawEqual(1, 2) then
     Result := 3;
 end;
 
@@ -10164,7 +10143,7 @@ begin
   else if field = 'parent' then
   begin
     //a nil or zero handle moves the control back to the Engine window
-    if lua_isnil(L, 3) or (L.IsNumber(3) and (round(L.ToNumber(3)) <= 0)) then
+    if L.IsNil(3) or (L.IsNumber(3) and (round(L.ToNumber(3)) <= 0)) then
       FScript.RunQueueObject(TSetControlParentObject.Create(ctrl, Engine.Window))
     else
     begin
@@ -10208,15 +10187,15 @@ begin
       try
         if L.IsTable(3) then
         begin
-          lua_pushnil(L);
-          while lua_next(L, 3) <> 0 do
+          L.PushNil;
+          while L.Next(3) <> 0 do
           begin
             //the key stays below the value, so the value is on top
             Items.Add(L.ToString(-1));
-            lua_pop(L, 1);
+            L.Pop(1);
           end;
         end
-        else if not lua_isnil(L, 3) and not lua_isboolean(L, 3) then
+        else if not L.IsNil(3) and not L.IsBoolean(3) then
           Items.Add(L.ToString(3));
         FScript.RunQueueObject(TSetControlItemsObject.Create(TTyroListBox(ctrl), Items));
       finally
@@ -10236,7 +10215,7 @@ begin
     end;
   end;
   // fallback: store raw
-  L.PushValue(2); L.PushValue(3); lua_rawset(L, 1);
+  L.PushValue(2); L.PushValue(3); L.RawSet(1);
 end;
 
 //A control handle is a table of properties: every name below answers the
@@ -10395,7 +10374,7 @@ begin
     else
     begin
       L.PushValue(2);
-      lua_rawget(L, 1);
+      L.RawGet(1);
       Result := 1;
       Exit;
     end;
@@ -10403,7 +10382,7 @@ begin
     Exit;
   end;
   // fallback
-  L.PushValue(2); lua_rawget(L, 1); Result := 1;
+  L.PushValue(2); L.RawGet(1); Result := 1;
 end;
 
 function TLuaControls.RegisterControl(AHandle: Integer): Integer;
@@ -10468,7 +10447,7 @@ begin
     if AHandle >= 1 then
     begin
       Lua.State.PushValue(-1);
-      lua_rawseti(Lua.State, LUA_REGISTRYINDEX, cControlRegistryBase + AHandle);
+      Lua.State.SetRegistryRef(cControlRegistryBase + AHandle);
     end;
 
     Lua.State.Remove(base);
@@ -11214,7 +11193,7 @@ begin
 
   if L.ArgsCount >= 2 then
   begin
-    if lua_isnil(L, 2) or (L.IsNumber(2) and (round(L.ToNumber(2)) <= 0)) then
+    if L.IsNil(2) or (L.IsNumber(2) and (round(L.ToNumber(2)) <= 0)) then
       newParent := Engine.Window
   else
   begin
@@ -11270,12 +11249,12 @@ begin
       //a table of items as one argument, else one item per argument
       if L.IsTable(2) then
       begin
-        lua_pushnil(L);
-        while lua_next(L, 2) <> 0 do
+        L.PushNil;
+        while L.Next(2) <> 0 do
         begin
           //the key stays below the value, so the value is on top
           Items.Add(L.ToString(-1));
-          lua_pop(L, 1);
+          L.Pop(1);
         end;
       end
       else
@@ -11487,7 +11466,7 @@ begin
       L.SetField(1, '__handle');
       // re-index the sprite table under its real handle (it was keyed as unloaded)
       L.PushValue(1);
-      lua_rawseti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + handle);
+      L.SetRegistryRef(cSpriteRegistryBase + handle);
       // optional per-sprite script; compiled on the Engine thread by the engine queue
       if aScriptFile <> '' then
       begin
@@ -11711,7 +11690,7 @@ begin
     // Drop the registry entry first: collision events and every name lookup
     // stop at once, even if a frame passes before the release runs.
     L.PushNil;
-    lua_rawseti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + handle);
+    L.SetRegistryRef(cSpriteRegistryBase + handle);
     FreeObj := TFreeSpriteObject.Create(handle);
     try
       FreeObj.Run(Script.Thread);
@@ -11899,8 +11878,8 @@ begin
     else if field = 'width' then
     begin
       L.PushValue(2); // key
-      lua_rawget(L, 1); // raw table value
-      if lua_isnil(L, -1) then
+      L.RawGet(1); // raw table value
+      if L.IsNil(-1) then
       begin
         L.Pop(1);
         L.PushInteger(Engine.Sprites.GetWidth(handle));
@@ -11910,8 +11889,8 @@ begin
     else if field = 'height' then
     begin
       L.PushValue(2); // key
-      lua_rawget(L, 1); // raw table value
-      if lua_isnil(L, -1) then
+      L.RawGet(1); // raw table value
+      if L.IsNil(-1) then
       begin
         L.Pop(1);
         L.PushInteger(Engine.Sprites.GetHeight(handle));
@@ -11928,7 +11907,7 @@ begin
   begin
     // unknown key (e.g. onCollide) or unloaded sprite: read raw from the sprite table
     L.PushValue(2);
-    lua_rawget(L, 1);
+    L.RawGet(1);
     Result := 1;
   end;
 end;
@@ -11949,7 +11928,7 @@ begin
     // unloaded sprite: store unknown keys (like onCollide) raw so they survive load()
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     Exit;
   end;
   if (field = 'x') or (field = 'y') then
@@ -12079,7 +12058,7 @@ begin
     Engine.Sprites.SetName(handle, L.ToString(3));
     L.PushString('__name');
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
   end
   {else if (field = 'width') or (field = 'height') then
   begin
@@ -12087,14 +12066,14 @@ begin
     // acts as an override that scripts can read back via sprite.width/height.
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
   end}
   else
   begin
     // unknown key (e.g. onCollide = function): store it raw in the sprite table
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
   end;
 end;
 
@@ -12158,7 +12137,7 @@ begin
     if AHandle > cTileMapInvalid then
     begin
       Lua.State.PushValue(-1); // duplicate the map table
-      lua_rawseti(Lua.State, LUA_REGISTRYINDEX, cTileRegistryBase + AHandle);
+      Lua.State.SetRegistryRef(cTileRegistryBase + AHandle);
     end;
 
     Lua.State.Remove(base); //drop the first reference, keep one on the stack
@@ -12249,7 +12228,7 @@ begin
       L.SetField(1, '__handle');
       // re-index the map table under its real handle
       L.PushValue(1);
-      lua_rawseti(L, LUA_REGISTRYINDEX, cTileRegistryBase + handle);
+      L.SetRegistryRef(cTileRegistryBase + handle);
     end
     else
       Script.DoError('Tileset not loaded: ' + aFile);
@@ -12334,7 +12313,7 @@ begin
   for i := 0 to Length(data) - 1 do
   begin
     L.PushInteger(data[i]);
-    lua_rawseti(L, -2, i + 1);
+    L.RawSetI(-2, i + 1);
   end;
   Result := 1;
 end;
@@ -12496,7 +12475,7 @@ begin
   begin
     // unknown key or unloaded map: read raw from the map table
     L.PushValue(2);
-    lua_rawget(L, 1);
+    L.RawGet(1);
     Result := 1;
   end;
 end;
@@ -12516,7 +12495,7 @@ begin
   begin
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     Exit;
   end;
   if field = 'visible' then
@@ -12548,7 +12527,7 @@ begin
     // unknown key: store it raw in the map table
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
   end;
 end;
 
@@ -12559,7 +12538,7 @@ end;
 function GetModelHandle(L: Plua_State; idx: integer): integer;
 begin
   L.PushString('__handle');
-  lua_rawget(L, idx);
+  L.RawGet(idx);
   Result := L.PopInteger;
 end;
 
@@ -12582,12 +12561,12 @@ procedure TLuaModel.InitModelTable(L: Plua_State; AIdx: Integer; AHandle: Intege
 var
   absIdx, depth: Integer;
 begin
-  absIdx := lua_absindex(L, AIdx);
+  absIdx := L.AbsIndex(AIdx);
 
   // Keep a Pluto class metatable alive on the stack while the property
   // metatable replaces it; a plain table (models.new path) gets a nil sentinel.
-  if lua_getmetatable(L, absIdx) = 0 then
-    lua_pushnil(L);
+  if L.GetMetaTable(absIdx) = 0 then
+    L.PushNil;
 
   L.PushValue(absIdx);
   L.PushValue(absIdx); //[model, model]
@@ -12618,22 +12597,22 @@ begin
   if AHandle > cModel3DInvalid then
   begin
     L.PushValue(-1);
-    lua_rawseti(L, LUA_REGISTRYINDEX, cModelRegistryBase + AHandle);
+    L.SetRegistryRef(cModelRegistryBase + AHandle);
   end;
 
   L.Pop(2); // pop the two working duplicates, the old metatable stays on top
 
   // walk the old class chain and copy its fields onto the instance
   depth := 0;
-  while (depth < 4) and lua_istable(L, -1) do
+  while (depth < 4) and L.IsTable(-1) do
   begin
-    LuaCopyClassFields(L, absIdx, lua_absindex(L, -1));
-    lua_pushliteral(L, PUTF8Char('__index'));
-    lua_rawget(L, -2);
-    lua_remove(L, -2); // drop the current table, keep its chain target
+    LuaCopyClassFields(L, absIdx, L.AbsIndex(-1));
+    L.PushString('__index');
+    L.RawGet(-2);
+    L.Remove(-2); // drop the current table, keep its chain target
     Inc(depth);
   end;
-  lua_pop(L, 1); // pop the chain end (nil or non-table)
+  L.Pop(1); // pop the chain end (nil or non-table)
 end;
 
 procedure TLuaModel.PushClass(L: Plua_State);
@@ -12729,8 +12708,8 @@ end;
 // model returns the very same table.
 function TLuaModel.PushExisting(L: Plua_State; AHandle: Integer): Integer;
 begin
-  lua_rawgeti(L, LUA_REGISTRYINDEX, cModelRegistryBase + AHandle);
-  if lua_istable(L, -1) then
+  L.GetRegistryRef(cModelRegistryBase + AHandle);
+  if L.IsTable(-1) then
     Exit(1);
   L.Pop(1);
   Result := RegisterModel(AHandle);
@@ -12761,7 +12740,7 @@ begin
       L.SetField(1, '__handle');
       // re-index the model table under its real handle
       L.PushValue(1);
-      lua_rawseti(L, LUA_REGISTRYINDEX, cModelRegistryBase + handle);
+      L.SetRegistryRef(cModelRegistryBase + handle);
     end
     else
       Script.DoError('Model not loaded: ' + aFile);
@@ -12904,7 +12883,7 @@ begin
     // Drop the name-registry entry first so the global alias of a named model
     // resolves to a fresh table only after a real rebuild.
     L.PushNil;
-    lua_rawseti(L, LUA_REGISTRYINDEX, cModelRegistryBase + handle);
+    L.SetRegistryRef(cModelRegistryBase + handle);
     FreeObj := TFreeModelObject.Create(handle);
     try
       FreeObj.Run(Script.Thread);
@@ -13089,7 +13068,7 @@ begin
   begin
     // unknown key or unloaded model: read raw from the model table
     L.PushValue(2);
-    lua_rawget(L, 1);
+    L.RawGet(1);
     Result := 1;
   end;
 end;
@@ -13111,7 +13090,7 @@ begin
   begin
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     Exit;
   end;
   if field = 'x' then
@@ -13232,7 +13211,7 @@ begin
     // unknown key: store it raw in the model table
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
   end;
 end;
 
@@ -13436,10 +13415,10 @@ var
   //the default already sitting in Burst.
   procedure NumField(const AField: string; var AValue: single);
   begin
-    lua_getfield(L, 4, PUTF8Char(UTF8String(AField)));
-    if not lua_isnil(L, -1) then
+    L.GetField(4, AField);
+    if not L.IsNil(-1) then
       AValue := L.ToNumber(-1);
-    lua_pop(L, 1);
+    L.Pop(1);
   end;
 
 begin
@@ -13467,12 +13446,12 @@ begin
   Burst.Layer := 0;
   if (L.ArgsCount >= 4) and L.IsTable(4) then
   begin
-    lua_getfield(L, 4, PUTF8Char(UTF8String('color')));
+    L.GetField(4, 'color');
     if L.IsString(-1) then
       Burst.Color := StrToColor(L.ToString(-1))
-    else if not lua_isnil(L, -1) then
+    else if not L.IsNil(-1) then
       Burst.Color := IntToColor(L.ToInteger(-1));
-    lua_pop(L, 1);
+    L.Pop(1);
     NumField('speed', Burst.Speed);
     NumField('life', Burst.Life);
     NumField('size', Burst.Size);
@@ -13483,10 +13462,10 @@ begin
     //layer picks the side of the 3D pass (see cLayerTop3D), exactly like a
     //sprite's: the default 0 burns BELOW the models (a flame the jet carries,
     //not debris thrown over it); a missing field stays 0.
-    lua_getfield(L, 4, PUTF8Char(UTF8String('layer')));
-    if not lua_isnil(L, -1) then
+    L.GetField(4, 'layer');
+    if not L.IsNil(-1) then
       Burst.Layer := L.ToInteger(-1);
-    lua_pop(L, 1);
+    L.Pop(1);
   end;
   if Burst.Life <= 0 then
     Burst.Life := 0.1;
@@ -13509,7 +13488,7 @@ end;
 function GetParallaxHandle(L: Plua_State; idx: integer): integer;
 begin
   L.PushString('__handle');
-  lua_rawget(L, idx);
+  L.RawGet(idx);
   Result := L.PopInteger;
 end;
 
@@ -13560,7 +13539,7 @@ begin
     if AHandle > cParallaxInvalid then
     begin
       Lua.State.PushValue(-1); // duplicate the parallax table
-      lua_rawseti(Lua.State, LUA_REGISTRYINDEX, cParallaxRegistryBase + AHandle);
+      Lua.State.SetRegistryRef(cParallaxRegistryBase + AHandle);
     end;
 
     Lua.State.Remove(base); //drop the first reference, keep one on the stack
@@ -13740,7 +13719,7 @@ begin
   begin
     // unknown key or unloaded parallax: read raw from the parallax table
     L.PushValue(2);
-    lua_rawget(L, 1);
+    L.RawGet(1);
     Result := 1;
   end;
 end;
@@ -13760,7 +13739,7 @@ begin
   begin
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
     Exit;
   end;
   if field = 'offset' then
@@ -13784,7 +13763,7 @@ begin
     // unknown key: store it raw in the parallax table
     L.PushValue(2);
     L.PushValue(3);
-    lua_rawset(L, 1);
+    L.RawSet(1);
   end;
 end;
 
@@ -13866,7 +13845,7 @@ end;
 procedure TLuaSpriteScript.BuildSelf;
 begin
   PushSpriteTable(FLua.State, FHandle, FSprite); //[self]
-  lua_setglobal(FLua.State, 'self'); //[]
+  FLua.State.SetGlobal('self'); //[]
 end;
 
 procedure TLuaSpriteScript.BuildGlobals;
@@ -13907,15 +13886,15 @@ procedure TLuaSpriteScript.CallHandler(const AName: utf8string; AArgs: Integer);
 var
   Msg: string;
 begin
-  lua_getglobal(FLua.State, PUTF8Char(AName)); //[args..., func]
-  if not lua_isfunction(FLua.State, -1) then
+  FLua.State.GetGlobal(string(UTF8String(AName))); //[args..., func]
+  if not FLua.State.IsFunction(-1) then
   begin
     FLua.State.Pop(1 + AArgs); // discard the function and the caller args
     Exit;
   end;
   if AArgs > 0 then
-    lua_insert(FLua.State, 1); //[func, args...]
-  if lua_pcall(FLua.State, AArgs, 0, 0) <> 0 then
+    FLua.State.Insert(1); //[func, args...]
+  if FLua.State.PCall(AArgs, 0, 0) <> 0 then
   begin
     Msg := FLua.State.ToString(-1);
     FLua.State.Pop(1);
@@ -14069,7 +14048,7 @@ end;
 procedure TLuaCollision.FireEvent(L: Plua_State; AHandle, AOtherHandle: Integer; const AState: string);
 begin
   // get the target sprite table from the registry
-  lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + AHandle);
+  L.GetRegistryRef(cSpriteRegistryBase + AHandle);
   if not L.IsTable(-1) then
   begin
     L.Pop(1);
@@ -14077,21 +14056,21 @@ begin
   end;
   // read its onCollide field raw (bypasses __index)
   L.PushString('onCollide');
-  lua_rawget(L, -2);
-  if not lua_isfunction(L, -1) then
+  L.RawGet(-2);
+  if not L.IsFunction(-1) then
   begin
     L.Pop(2);
     Exit;
   end;
   // push the other sprite (or nil) and the state string as arguments
-  lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + AOtherHandle);
-  if not lua_istable(L, -1) then
+  L.GetRegistryRef(cSpriteRegistryBase + AOtherHandle);
+  if not L.IsTable(-1) then
   begin
     L.Pop(1);
     L.PushNil;
   end;
   L.PushString(AState);
-  if lua_pcall(L, 2, 0, 0) <> 0 then
+  if L.PCall(2, 0, 0) <> 0 then
   begin
     Script.DoError('onCollide: ' + L.ToString(-1));
     L.Pop(1);
@@ -14137,14 +14116,14 @@ begin
     FireEvent(L, ev.HandleB, ev.HandleA, State);
     if Script.HandlerCountNamed(cEventCollision) > 0 then
     begin
-      Base := lua_gettop(L);
-      lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + ev.HandleA);
-      if not lua_istable(L, -1) then begin lua_pop(L, 1); L.PushNil; end;
-      lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + ev.HandleB);
-      if not lua_istable(L, -1) then begin lua_pop(L, 1); L.PushNil; end;
+      Base := L.StackCount;
+      L.GetRegistryRef(cSpriteRegistryBase + ev.HandleA);
+      if not L.IsTable(-1) then begin L.Pop(1); L.PushNil; end;
+      L.GetRegistryRef(cSpriteRegistryBase + ev.HandleB);
+      if not L.IsTable(-1) then begin L.Pop(1); L.PushNil; end;
       L.PushString(State);
       Script.Dispatch(cEventCollision, L, Base + 1, 3);
-      lua_pop(L, 3);
+      L.Pop(3);
     end;
     Inc(Result);
   end;
@@ -14171,17 +14150,17 @@ begin
     Exit; // drained either way; nobody to tell
   for I := 0 to ACount - 1 do
   begin
-    Base := lua_gettop(L);
-    lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + Evs[I].HandleA);
-    if not lua_istable(L, -1) then begin lua_pop(L, 1); L.PushNil; end;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, cSpriteRegistryBase + Evs[I].HandleB);
-    if not lua_istable(L, -1) then begin lua_pop(L, 1); L.PushNil; end;
+    Base := L.StackCount;
+    L.GetRegistryRef(cSpriteRegistryBase + Evs[I].HandleA);
+    if not L.IsTable(-1) then begin L.Pop(1); L.PushNil; end;
+    L.GetRegistryRef(cSpriteRegistryBase + Evs[I].HandleB);
+    if not L.IsTable(-1) then begin L.Pop(1); L.PushNil; end;
     if Evs[I].Taut then
       L.PushString('taut')
     else
       L.PushString('slack');
     Script.Dispatch(cEventJointStretch, L, Base + 1, 3);
-    lua_pop(L, 3);
+    L.Pop(3);
     Inc(Result);
   end;
 end;
@@ -14195,11 +14174,11 @@ function TLuaCollision.Joint_func(L: Plua_State): integer; cdecl;
     F: UTF8String;
   begin
     F := UTF8String(AName);
-    lua_getfield(L, ATable, PUTF8Char(F));
-    Result := lua_isnumber(L, -1);
+    L.GetField(ATable, string(UTF8String(F)));
+    Result := L.IsNumber(-1);
     if Result then
-      AVal := lua_tonumber(L, -1);
-    lua_pop(L, 1);
+      AVal := L.ToNumber(-1);
+    L.Pop(1);
   end;
 
 var
@@ -14217,7 +14196,7 @@ begin
     L.PushString('joint: physics are not running');
     Exit(2);
   end;
-  if (not lua_istable(L, 1)) or (not lua_istable(L, 2)) then
+  if (not L.IsTable(1)) or (not L.IsTable(2)) then
   begin
     L.PushNil;
     L.PushString('joint: the first two arguments are the sprites to join');
@@ -14238,12 +14217,12 @@ begin
     Exit(2);
   end;
   Kind := 'pin';
-  if lua_istable(L, 3) then
+  if L.IsTable(3) then
   begin
-    lua_getfield(L, 3, PUTF8Char(UTF8String('kind')));
-    if lua_isstring(L, -1) then
+    L.GetField(3, 'kind');
+    if L.IsString(-1) then
       Kind := LowerCase(L.ToString(-1));
-    lua_pop(L, 1);
+    L.Pop(1);
   end;
   if Kind = 'pin' then
     K := jkPin
@@ -14267,7 +14246,7 @@ begin
   if K = jkRotator then
     Strength := 300;
   HasMin := False; HasMax := False; HasStrength := False;
-  if lua_istable(L, 3) then
+  if L.IsTable(3) then
   begin
     OptNum(3, 'ax', Ax);
     OptNum(3, 'ay', Ay);
