@@ -1390,7 +1390,7 @@ var
   i, c: integer;
   s: string;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   s := '';
   for i := 1 to c do
   begin
@@ -1750,9 +1750,9 @@ var
 begin
   ms := 0;
   power := 0;
-  if L.ArgsCount > 0 then
+  if L.StackCount > 0 then
     ms := Round(L.ToNumber(1));
-  if L.ArgsCount > 1 then
+  if L.StackCount > 1 then
     power := Round(L.ToNumber(2));
   if Engine <> nil then
     //Thread safe: the engine takes the request from the script thread and
@@ -1773,9 +1773,9 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     Engine.Models.SetLight(L.ToNumber(1), L.ToNumber(2), L.ToNumber(3))
-  else if L.ArgsCount > 0 then
+  else if L.StackCount > 0 then
     Script.DoError('light() takes no arguments (read) or three numbers (set)');
   Engine.Models.GetLight(x, y, z);
   L.PushNumber(x);
@@ -1792,7 +1792,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Engine.Models.SetAmbient(L.ToNumber(1));
   L.PushNumber(Engine.Models.GetAmbient);
   Result := 1;
@@ -1807,7 +1807,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Engine.Models.SetGroundY(L.ToNumber(1));
   L.PushNumber(Engine.Models.GetGroundY);
   Result := 1;
@@ -1822,7 +1822,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Engine.Models.SetSoftness(L.ToNumber(1));
   L.PushNumber(Engine.Models.GetSoftness);
   Result := 1;
@@ -1843,17 +1843,17 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 9 then
+  if L.StackCount >= 9 then
     Engine.Models.SetCamera(L.ToNumber(1), L.ToNumber(2), L.ToNumber(3),
       L.ToNumber(4), L.ToNumber(5), L.ToNumber(6),
       L.ToNumber(7), L.ToNumber(8), L.ToNumber(9))
-  else if L.ArgsCount >= 6 then
+  else if L.StackCount >= 6 then
     Engine.Models.SetCamera(L.ToNumber(1), L.ToNumber(2), L.ToNumber(3),
       L.ToNumber(4), L.ToNumber(5), L.ToNumber(6), 0, 0, 1)
-  else if L.ArgsCount >= 3 then
+  else if L.StackCount >= 3 then
     Engine.Models.SetCamera(L.ToNumber(1), L.ToNumber(2), L.ToNumber(3),
       0, 0, 0, 0, 0, 1)
-  else if L.ArgsCount > 0 then
+  else if L.StackCount > 0 then
     Script.DoError('camera() takes no arguments (read), or 3, 6 or 9 numbers (set)');
   Engine.Models.GetCamera(x, y, z, tx, ty, tz, ux, uy, uz);
   L.PushNumber(x);
@@ -1889,7 +1889,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Engine.Models.SetFov(L.ToNumber(1));
   L.PushNumber(Engine.Models.GetFov);
   Result := 1;
@@ -1903,7 +1903,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Engine.Models.SetWire(L.ToBoolean(1));
   L.PushBoolean(Engine.Models.GetWire);
   Result := 1;
@@ -1920,7 +1920,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Engine.Models.SetLighting(L.ToBoolean(1));
   L.PushBoolean(Engine.Models.GetLighting);
   Result := 1;
@@ -1942,7 +1942,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Models = nil) then
     Exit;
-  if L.ArgsCount < 1 then
+  if L.StackCount < 1 then
   begin
     Script.DoError('pointlight(i, x, y, z [, color [, range]]) wants a bulb number');
     Exit;
@@ -1953,15 +1953,15 @@ begin
     Script.DoError('pointlight bulbs are numbered 1..4');
     Exit;
   end;
-  if L.ArgsCount < 4 then
+  if L.StackCount < 4 then
   begin
     Engine.Models.SetPointLight(i, 0, 0, 0, 0, 0, 0, 0); // unscrew the bulb
     Exit;
   end;
   Range := 300;
-  if L.ArgsCount >= 6 then
+  if L.StackCount >= 6 then
     Range := L.ToNumber(6);
-  if L.ArgsCount >= 5 then
+  if L.StackCount >= 5 then
   begin
     if L.IsString(5) then
       C := StrToColor(L.ToString(5))
@@ -3381,7 +3381,7 @@ begin
       DoError(Msg);
     end;
   end
-  else if not Lua.State.RunString(Source.Text, Msg) then
+  else if not Lua.State.RunString(Source.Text, '@tyro_script', Msg) then
   begin
     FLastError := Msg;
     DoError(Msg);
@@ -3420,7 +3420,7 @@ begin
     Exit;
   Lua.State.GetRegistryRef(ARef); //[.. args.., fn]
   Lua.State.Insert(AFirst); //[.., fn, args..]
-  if Lua.State.PCall(ACount, 0, 0) <> LUA_OK then
+  if not Lua.State.ProtectedCall(ACount, 0) then
   begin
     Msg := Lua.State.ToString(-1);
     Lua.State.Pop(1);
@@ -3604,7 +3604,7 @@ begin
     if T.Dead then
       Continue; //an earlier callback this very beat cancelled it
     Lua.State.GetRegistryRef(T.FnRef);
-    if Lua.State.PCall(0, 0, 0) <> LUA_OK then
+    if not Lua.State.ProtectedCall(0, 0) then
     begin
       Msg := Lua.State.ToString(-1);
       Lua.State.Pop(1);
@@ -4071,7 +4071,7 @@ begin
     T := Done[I];
     Lua.State.GetRegistryRef(T.DoneRef);
     Lua.State.GetRegistryRef(T.SubjRef); //the handler meets its subject
-    if Lua.State.PCall(1, 0, 0) <> LUA_OK then
+    if not Lua.State.ProtectedCall(1, 0) then
     begin
       Msg := Lua.State.ToString(-1);
       Lua.State.Pop(1);
@@ -4123,7 +4123,7 @@ begin
     + 'killall = __tween_killall, count = __tween_count}, '
     + '{__call = function(self, ...) return self.to(...) end}); '
     + '__tween_to = nil __tween_from = nil __tween_kill = nil '
-    + '__tween_killall = nil __tween_count = nil ', Msg) then
+    + '__tween_killall = nil __tween_count = nil ', '@tyro_script', Msg) then
     DoError('tween prelude: ' + Msg);
 end;
 
@@ -4332,7 +4332,7 @@ begin
     L.GetRegistryRef(H.FnRef);
     for J := 0 to ACount - 1 do
       L.PushValue(AFirst + J);
-    if L.PCall(ACount, 0, 0) <> LUA_OK then
+    if not L.ProtectedCall(ACount, 0) then
     begin
       Msg := L.ToString(-1);
       L.Pop(1);
@@ -4539,7 +4539,7 @@ var
   var
     i: Integer;
   begin
-    if Lua.State.PCall(0, LUA_MULTRET, 0) = LUA_OK then
+    if Lua.State.ProtectedCall(0, LUA_MULTRET) then
     begin
       Result := True;
       n := Lua.State.StackCount;
@@ -4605,7 +4605,7 @@ function TLuaCustomCanvas.Clear_func(L: Plua_State): integer; cdecl;
 var
   c: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   if c >= 1 then
   begin
     if L.IsNumber(1) then
@@ -4625,7 +4625,7 @@ var
   c: integer;
   w, h: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   w := ScreenWidth;
   h := ScreenHeight;
   if c > 0 then
@@ -4641,7 +4641,7 @@ var
   c: integer;
   x, y, w, h: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   x := 0;
   y := Engine.World.Height div 2;
   w := Engine.World.Width;
@@ -4709,10 +4709,10 @@ begin
   else
   begin
     aSize := 0;
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
       aCode := L.ToString(2);
   end;
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     aCode := L.ToString(3);
   if (aSize <> 0) and ((aSize < 1) or (aSize > 256)) then
   begin
@@ -4732,7 +4732,7 @@ var
   f: boolean;
 begin
   f := False;
-  c := L.ArgsCount;
+  c := L.StackCount;
   x := round(L.ToNumber(1));
   y := round(L.ToNumber(2));
   r := round(L.ToNumber(3));
@@ -4749,7 +4749,7 @@ var
   f: boolean;
 begin
   f := False;
-  c := L.ArgsCount;
+  c := L.StackCount;
   x1 := round(L.ToNumber(1));
   y1 := round(L.ToNumber(2));
   x2 := round(L.ToNumber(3));
@@ -4769,7 +4769,7 @@ var
   f: boolean;
 begin
   f := False;
-  c := L.ArgsCount;
+  c := L.StackCount;
   x := round(L.ToNumber(1));
   y := round(L.ToNumber(2));
   w := round(L.ToNumber(3));
@@ -4788,7 +4788,7 @@ function TLuaCustomCanvas.Clip_func(L: PLua_State): integer; cdecl;
 var
   x, y, w, h: integer;
 begin
-  if L.ArgsCount < 4 then
+  if L.StackCount < 4 then
     FScript.AddQueueObject(TClipEndObject.Create(Canvas))
   else
   begin
@@ -4815,7 +4815,7 @@ end;
 // origin, so the two stay in one coordinate space.
 function TLuaCustomCanvas.Origin_func(L: PLua_State): integer; cdecl;
 begin
-  if L.ArgsCount < 2 then
+  if L.StackCount < 2 then
     FScript.AddQueueObject(TDrawSetOriginObject.CreateReset(Canvas))
   else
     FScript.AddQueueObject(TDrawSetOriginObject.Create(Canvas,
@@ -4848,7 +4848,7 @@ var
   scale: Single;
   Src, Mask: TRect;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   x := round(L.ToNumber(1));
   y := round(L.ToNumber(2));
   scale := 1;
@@ -4980,7 +4980,7 @@ var
   c: integer;
   x1, y1, x2, y2, w: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   x1 := round(L.ToNumber(1));
   y1 := round(L.ToNumber(2));
   if c >= 4 then
@@ -5023,7 +5023,7 @@ var
   ms, x, y, w, h: integer;
   f: Boolean;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   ms := 50;
   if c >= 1 then
     ms := round(L.ToNumber(1));
@@ -5066,7 +5066,7 @@ var
   i, c: integer;
   s: string;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   s := '';
   for i := 1 to c do
   begin
@@ -5083,7 +5083,7 @@ var
   i, c: integer;
   s: string;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   s := '';
   for i := 1 to c do
   begin
@@ -5212,7 +5212,7 @@ var
   c: integer;
   x, y, w, h: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   x := 0;
   y := 0;
   w := 0;
@@ -5252,7 +5252,7 @@ function TLuaMusic.Beep_func(L: Plua_State): integer; cdecl;
 var
   c, Period: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   if c = 1 then
   begin
     Period := round(L.ToNumber(1));
@@ -5272,7 +5272,7 @@ begin
   // music.stop(). Default false so existing callers keep one-shot behaviour.
   s := L.ToString(1);
   aLoop := False;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     aLoop := L.ToBoolean(2);
   s := Res.GuessFileName(s, Res.WorkPath);
   FScript.AddQueueObject(TPlayMusicFileObject.Create(s, aLoop));
@@ -5288,7 +5288,7 @@ var
 begin
   Song := nil;
   Loop := False;
-  c := L.ArgsCount;
+  c := L.StackCount;
   //Optional trailing boolean: music.mml(song1, song2, ..., true) replays the
   //tune endlessly until music.stop().
   if (c > 0) and L.IsBoolean(c) then
@@ -5325,7 +5325,7 @@ begin
   begin
     WaveName := L.ToString(1);
     Freq := round(L.ToNumber(2));
-    if l.ArgsCount = 3 then
+    if l.StackCount = 3 then
       Period := round(L.ToNumber(3))
     else
       Period := 500;
@@ -5334,7 +5334,7 @@ begin
   begin
     WaveName := '';
     Freq := round(L.ToNumber(1));
-    if l.ArgsCount = 2 then
+    if l.StackCount = 2 then
       Period := round(L.ToNumber(2))
     else
       Period := 500;
@@ -5349,7 +5349,7 @@ function TLuaSound.Noise_func(L: Plua_State): integer; cdecl;
 var
   c, Freq, Period: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   if c = 1 then
   begin
     Freq := 0;
@@ -5369,7 +5369,7 @@ function TLuaSound.Beep_func(L: Plua_State): integer; cdecl;
 var
   c, Period: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   if c = 1 then
   begin
     Period := round(L.ToNumber(1));
@@ -5418,13 +5418,13 @@ begin
   Obj := nil;
   Success := False;
   try
-    if (L.ArgsCount > 0) and not L.IsNil(1) then
+    if (L.StackCount > 0) and not L.IsNil(1) then
     begin
       if L.GetType(1) = LUA_TNUMBER then
       begin
         Freq := Round(L.ToNumber(1));
         Period := 500;
-        if L.ArgsCount >= 2 then
+        if L.StackCount >= 2 then
           Period := Round(L.ToNumber(2));
         Success := Engine.SoundPlayFreq(Freq, Period, Obj);
       end
@@ -5434,7 +5434,7 @@ begin
         if ExtractFileExt(WaveName) <> '' then
         begin
           Volume := 1;
-          if L.ArgsCount >= 2 then
+          if L.StackCount >= 2 then
             Volume := L.ToNumber(2);
           Success := Engine.SoundPlayFile(WaveName, Volume, Obj);
         end
@@ -5442,9 +5442,9 @@ begin
         begin
           Freq := 440;
           Period := 500;
-          if L.ArgsCount >= 2 then
+          if L.StackCount >= 2 then
             Freq := Round(L.ToNumber(2));
-          if L.ArgsCount >= 3 then
+          if L.StackCount >= 3 then
             Period := Round(L.ToNumber(3));
           Success := Engine.SoundPlayWave(WaveName, Freq, Period, Obj);
         end;
@@ -5471,7 +5471,7 @@ var
 begin
   // sound.loopPlay(freq [, volume])
   // sound.loopPlay(wave, freq [, volume])
-  c := L.ArgsCount;
+  c := L.StackCount;
   Volume := 1;
   //lua_type, not L.IsString: lua_isstring is true for numbers too.
   if L.GetType(1) = LUA_TSTRING then
@@ -5504,7 +5504,7 @@ begin
   // sound.loopFile(file [, volume])
   //Resolve like sound.play/sound.load so a path relative to the script works
   //whatever the process cwd is; the engine then loops the decoded samples.
-  if L.ArgsCount < 1 then
+  if L.StackCount < 1 then
   begin
     L.PushNil;
     L.PushString('sound.loopFile: needs a file name');
@@ -5512,7 +5512,7 @@ begin
   end;
   aFile := Res.GuessFileName(L.ToString(1), Res.WorkPath);
   Volume := 1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Volume := L.ToNumber(2);
   //Add the voice straight away (see LoopPlay_func): the handle is the voice's
   //place in the loop list, so it is known the moment the voice is created.
@@ -5531,7 +5531,7 @@ begin
   if L.GetType(1) = LUA_TNUMBER then
   begin
     Handle := Round(L.ToNumber(1));
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
       FScript.AddQueueObject(TSetLoopPitchObject.Create(Handle, L.ToNumber(2)))
     else
       FScript.AddQueueObject(TSetLoopPitchObject.Create(L.ToNumber(1)));
@@ -5550,7 +5550,7 @@ begin
   if L.GetType(1) = LUA_TNUMBER then
   begin
     Handle := Round(L.ToNumber(1));
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
       FScript.AddQueueObject(TSetLoopVolumeObject.Create(Handle, L.ToNumber(2)))
     else
       FScript.AddQueueObject(TSetLoopVolumeObject.Create(L.ToNumber(1)));
@@ -5567,7 +5567,7 @@ begin
   // sound.loopStop(handle) - stop one voice.
   // sound.loopStop()       - stop the first voice (the old form).
   Handle := 0;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Handle := L.ToInteger(1);
   FScript.AddQueueObject(TStopLoopSoundObject.Create(Handle));
   Result := 0;
@@ -5582,7 +5582,7 @@ begin
   //Append a file loop to the list and report its handle. The file resolves
   //like every other script asset; the voice plays over the others instead of
   //replacing them.
-  if L.ArgsCount < 1 then
+  if L.StackCount < 1 then
   begin
     L.PushNil;
     L.PushString('sound.loopAdd: needs a file name');
@@ -5590,7 +5590,7 @@ begin
   end;
   aFile := Res.GuessFileName(L.ToString(1), Res.WorkPath);
   Volume := 1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Volume := L.ToNumber(2);
   //Add the voice straight away (see LoopPlay_func) and report its handle.
   L.PushInteger(AddLoopFile(aFile, Volume));
@@ -5606,7 +5606,7 @@ begin
   // sound.loopAddWave("Engine", freq [, volume]) -> handle
   // sound.loopAddWave(freq [, volume])            -> handle
   //Append a waveform loop to the list and report its handle.
-  c := L.ArgsCount;
+  c := L.StackCount;
   Volume := 1;
   if L.GetType(1) = LUA_TSTRING then
   begin
@@ -5667,10 +5667,10 @@ begin
   aFreq := L.ToInteger(2);
   aMs := L.ToInteger(3);
   aKind := 'sine';
-  if L.ArgsCount >= 4 then
+  if L.StackCount >= 4 then
     aKind := L.ToString(4);
   aVolume := 0.5;
-  if L.ArgsCount >= 5 then
+  if L.StackCount >= 5 then
     aVolume := L.ToNumber(5);
   if Engine.SoundGenerate(aName, aFreq, aMs, aKind, aVolume, aError) then
   begin
@@ -5835,7 +5835,7 @@ var
   c: integer;
   x, y, w, h: integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   x := 120;
   y := 80;
   w := 400;
@@ -6100,7 +6100,7 @@ begin
   // gamepad.pressed("a" [, gamepad]) - true once on the press edge (any pad if omitted)
   s := L.ToString(1);
   Pad := -1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Pad := round(L.ToNumber(2));
   L.PushBoolean(TyroInput.IsGamepadPressed(s, Pad));
   Result := 1;
@@ -6114,7 +6114,7 @@ begin
   // gamepad.down("a" [, gamepad]) - true every frame while held (any pad if omitted)
   s := L.ToString(1);
   Pad := -1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Pad := round(L.ToNumber(2));
   L.PushBoolean(TyroInput.IsGamepadDown(s, Pad));
   Result := 1;
@@ -6128,7 +6128,7 @@ begin
   // gamepad.released("a" [, gamepad]) - true once on the release edge (any pad if omitted)
   s := L.ToString(1);
   Pad := -1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Pad := round(L.ToNumber(2));
   L.PushBoolean(TyroInput.IsGamepadReleased(s, Pad));
   Result := 1;
@@ -6142,7 +6142,7 @@ begin
   // gamepad.up("a" [, gamepad]) - true when button is not held
   s := L.ToString(1);
   Pad := -1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Pad := round(L.ToNumber(2));
   L.PushBoolean(TyroInput.IsGamepadUp(s, Pad));
   Result := 1;
@@ -6156,7 +6156,7 @@ begin
   // gamepad.axis("leftx" [, gamepad]) - axis movement -1..1 (0 if absent, active pad if omitted)
   s := L.ToString(1);
   Pad := -1;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     Pad := round(L.ToNumber(2));
   L.PushNumber(TyroInput.GamepadAxis(s, Pad));
   Result := 1;
@@ -6168,7 +6168,7 @@ var
 begin
   // gamepad.available([gamepad]) - true if connected (any gamepad if omitted)
   Pad := -1;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Pad := round(L.ToNumber(1));
   L.PushBoolean(TyroInput.GamepadAvailable(Pad));
   Result := 1;
@@ -6180,7 +6180,7 @@ var
 begin
   // gamepad.name([gamepad]) - controller name, '' when not connected
   Pad := -1;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Pad := round(L.ToNumber(1));
   L.PushString(TyroInput.GamepadName(Pad));
   Result := 1;
@@ -6199,7 +6199,7 @@ var
 begin
   // gamepad.axes([gamepad]) - number of axes
   Pad := -1;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Pad := round(L.ToNumber(1));
   L.PushInteger(TyroInput.GamepadAxisCount(Pad));
   Result := 1;
@@ -6215,13 +6215,13 @@ begin
   RightMotor := 0;
   Duration := 0.1;
   Pad := -1;
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     LeftMotor := L.ToNumber(1);
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     RightMotor := L.ToNumber(2);
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     Duration := L.ToNumber(3);
-  if L.ArgsCount >= 4 then
+  if L.StackCount >= 4 then
     Pad := round(L.ToNumber(4));
   TyroInput.GamepadVibrate(LeftMotor, RightMotor, Duration, Pad);
   Result := 0;
@@ -6310,7 +6310,7 @@ function TLuaGame.Difficulty_func(L: Plua_State): integer; cdecl;
 begin
   //The clamp and the timescale rule belong to the engine; this only reads the
   //optional Lua argument and pushes the answer.
-  if L.ArgsCount > 0 then
+  if L.StackCount > 0 then
     L.PushInteger(Engine.Difficulty(L.ToInteger(1)))
   else
     L.PushInteger(Engine.GameLevel);
@@ -6522,7 +6522,7 @@ begin
   Norm := Engine.RngNext(State);
   L.PushInteger(State);
   L.SetField(1, 's');
-  c := L.ArgsCount;
+  c := L.StackCount;
   if c <= 1 then
     L.PushNumber(Norm) //r() -> 0 .. <1
   else
@@ -6546,7 +6546,7 @@ begin
   //rng(seed) -> a repeatable random function, like the global rand() but
   //private: r() is 0..<1, r(n) is 1..n, r(a, b) is a..b. Two runs with the
   //same seed produce the same sequence.
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     Seed := L.ToInt64(1)
   else
     Seed := 12345;
@@ -6568,7 +6568,7 @@ begin
   //score.hi_load("cave.hi" [, default]) - the best score kept in a small text
   //file next to the game; default (0) when the file is missing or unreadable.
   ADefault := 0;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     ADefault := L.ToInteger(2);
   L.PushInteger(Engine.LoadHighScore(L.ToString(1), ADefault));
   Result := 1;
@@ -6898,7 +6898,7 @@ var
   Limit: Integer;
 begin
   Limit := 10;
-  if (L.ArgsCount >= 2) and L.IsNumber(2) then
+  if (L.StackCount >= 2) and L.IsNumber(2) then
     Limit := L.ToInteger(2);
   if not Engine.Scores.Top(L.ToString(1), Limit, Entries, Err) then
   begin
@@ -6918,7 +6918,7 @@ var
   Name: string;
 begin
   Limit := 10;
-  if (L.ArgsCount >= 4) and L.IsNumber(4) then
+  if (L.StackCount >= 4) and L.IsNumber(4) then
     Limit := L.ToInteger(4);
   Name := L.ToString(2);
   if Name = '' then
@@ -7161,7 +7161,7 @@ var
   c: Integer;
   i: Integer;
 begin
-  c := L.ArgsCount;
+  c := L.StackCount;
   r := 0;
   g := 0;
   b := 0;
@@ -7186,7 +7186,7 @@ end;
 
 function TLuaScript.Screenshot_func(L: Plua_State): integer; cdecl;
 begin
-  if L.ArgsCount > 0 then
+  if L.StackCount > 0 then
     // TakeScreenshot must run on the Engine thread after the frame is
     // presented, so queue the request and let the engine capture it.
     Engine.QueueScreenshot(L.ToString(1));
@@ -7194,14 +7194,6 @@ begin
 end;
 
 { TLuaFile }
-
-// Pushes AData onto the Lua stack with its exact byte count, so binary content
-// that holds #0 bytes survives the trip. PushString goes through a
-// null-terminated PChar and would cut the string at the first #0.
-procedure PushBytes(L: PLua_State; const AData: AnsiString);
-begin
-  L.PushLString(AData);
-end;
 
 // Drops the ACount values Lua passed in as arguments, so a function that built
 // its own table on top of them leaves exactly that table as the result. lua_pop
@@ -7407,7 +7399,7 @@ begin
     end;
   end
   else
-    PushBytes(L, Buf);
+    L.PushAnsiString(Buf);
 end;
 
 //file:read([what [, ...]]) with the io.read formats: "a"/"*a" for everything
@@ -7429,7 +7421,7 @@ begin
     Exit(2);
   end;
   idx := FirstArgIndex(L);
-  if L.ArgsCount < idx then
+  if L.StackCount < idx then
     aFormat := 'l'
   else
     aFormat := AnsiString(L.ToString(idx));
@@ -7457,7 +7449,7 @@ begin
     SetLength(Buf, Count);
     if Count > 0 then
       FStream.ReadBuffer(Buf[1], Count);
-    PushBytes(L, Buf);
+    L.PushAnsiString(Buf);
     Exit(1);
   end;
 
@@ -7475,7 +7467,7 @@ begin
   SetLength(Buf, Count);
   if Count > 0 then
     FStream.ReadBuffer(Buf[1], Count);
-  PushBytes(L, Buf);
+  L.PushAnsiString(Buf);
   Result := 1;
 end;
 
@@ -7497,16 +7489,16 @@ begin
   Buf := '';
   first := FirstArgIndex(L);
   i := first;
-  while i <= L.ArgsCount do
+  while i <= L.StackCount do
   begin
     //"f:write(#s, s)" writes only the first n bytes of s. Only a real number
     //is a byte count, like the stock io.write: L.IsNumber also accepts a
     //string that converts, so f:write(tostring(7) .. "\n") would be read as
     //"write 7 bytes" and silently write nothing at all. The count applies only
     //when another argument follows it, which is a test on the index, not on the
-    //number's value: f.write(3, "abcdef") has 3 = ArgsCount but still means
+    //number's value: f.write(3, "abcdef") has 3 = StackCount but still means
     //"write 3 bytes of the string".
-    if (i = first) and (L.GetType(i) = LUA_TNUMBER) and (i < L.ArgsCount) then
+    if (i = first) and (L.GetType(i) = LUA_TNUMBER) and (i < L.StackCount) then
     begin
       Inc(i); //now on the string that follows the count
       Buf := Buf + Copy(AnsiString(L.ToString(i)), 1, Integer(L.ToInteger(first)));
@@ -7617,13 +7609,13 @@ begin
   //state handed back on every step, and the control variable. Lua takes the top
   //Result values as they stand, so they go on the stack function first and
   //control last.
-  base := L.ArgsCount; //the arguments are still on the stack
+  base := L.StackCount; //the arguments are still on the stack
   L.BeginTable; //[.., iterator]
   L.Register('linesnext', LinesNext_func);
   idx := base + 1; //where the iterator table sits
   L.PushValue(idx); //[.., iterator, iterator] a copy to read the field from
-  L.GetField(L.ArgsCount, 'linesnext'); //[.., iterator, iterator, step]
-  L.Remove(L.ArgsCount - 1); //[.., iterator, step] drop the copy
+  L.GetField(L.StackCount, 'linesnext'); //[.., iterator, iterator, step]
+  L.Remove(L.StackCount - 1); //[.., iterator, step] drop the copy
   L.Insert(idx); //[.., step, iterator] the step function has to come first
   L.PushInteger(0); //[.., step, iterator, 0] the control variable
   PopArgs(L, base); //[step, iterator, 0]
@@ -7657,7 +7649,7 @@ var
   aFile: TLuaFile;
   base: Integer;
 begin
-  if L.ArgsCount < 1 then
+  if L.StackCount < 1 then
   begin
     L.PushNil;
     L.PushString('openfile: missing file name');
@@ -7665,7 +7657,7 @@ begin
   end;
   aName := L.ToString(1);
   aMode := 'r';
-  if (L.ArgsCount >= 2) and (L.ToString(2) <> '') then
+  if (L.StackCount >= 2) and (L.ToString(2) <> '') then
     aMode := L.ToString(2);
 
   //Expand the name first (relative, "." / ".." and drive-relative forms) and
@@ -7691,7 +7683,7 @@ begin
   //the script owns the handle for as long as its state lives; Destroy frees them
   Files.Add(aFile);
 
-  base := L.ArgsCount; //the arguments are still on the stack
+  base := L.StackCount; //the arguments are still on the stack
   Lua.State.BeginTable; //[file]
   //Register injects the table as argument 1, so every method below reads its own
   //arguments from index 2, the way the rest of the Tyro bindings do.
@@ -7785,7 +7777,7 @@ var
   Extensions: array[0..1] of string;
   i, j: Integer;
 begin
-  if L.ArgsCount < 1 then
+  if L.StackCount < 1 then
   begin
     L.PushNil;
     L.PushString('require: missing module name');
@@ -7836,10 +7828,10 @@ begin
     Exit(2);
   end;
   //The stock require calls the chunk with the module name as its argument.
-  //Use pcall: a module that calls error() must not longjmp past these managed
+  //Use ProtectedCall: a module that calls error() must not longjmp past these managed
   //Pascal locals (aName, Resolved, aMsg); return nil + message like the loader.
   L.PushString(aName); //[chunk, name]
-  if L.PCall(1, 1, 0) <> LUA_OK then //[error]
+  if not L.ProtectedCall(1, 1) then //[error]
   begin
     aMsg := 'require: ' + aName + ': ' + L.ToString(-1);
     L.Pop(1);
@@ -8243,7 +8235,7 @@ begin
   aUrl := L.ToString(1);
   aData := '';
   aType := 'application/json';
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     if L.IsString(2) then
     begin
@@ -8261,7 +8253,7 @@ begin
       end;
     end;
   end;
-  if (L.ArgsCount >= 3) and L.IsString(3) then
+  if (L.StackCount >= 3) and L.IsString(3) then
     aType := L.ToString(3);
   if StopScriptRequested then
   begin
@@ -8301,7 +8293,7 @@ begin
     L.PushString('savejson: ' + aError);
     Exit(2);
   end;
-  if (L.ArgsCount < 2) or (not L.IsString(2)) or (L.ToString(2) = '') then
+  if (L.StackCount < 2) or (not L.IsString(2)) or (L.ToString(2) = '') then
   begin
     L.PushNil;
     L.PushString('savejson: missing file name');
@@ -8488,7 +8480,7 @@ begin
     Exit(2);
   end;
   Key := L.ToString(1);
-  if (L.ArgsCount >= 2) and (L.GetType(2) <> LUA_TNIL) then
+  if (L.StackCount >= 2) and (L.GetType(2) <> LUA_TNIL) then
   begin
     // probe the value once: a function is not JSON and never lands on disk
     if not LuaValueToJson(L, 2, Json, Err) then
@@ -8501,7 +8493,7 @@ begin
   try
     GetSaveDoc(L);
     L.Replace(1); // the document at index 1, whatever else was on the stack
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
       L.PushValue(2) // even a bare nil: setfield then deletes the key
     else
       L.PushNil;
@@ -8565,7 +8557,7 @@ var
   Reader: TReadConsoleObject;
 begin
   s := '> ';
-  c := L.ArgsCount;
+  c := L.StackCount;
   cbIdx := 0;
   //console.read([prompt,] fn) keeps the game running and calls fn(answer)
   //on a later engine frame. Without a callback the old blocking form stays.
@@ -8640,10 +8632,10 @@ begin
   begin
     aSize := 0; //LoadFont
     // size omitted: a second argument can only be the codepage
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
       aCodePage := L.ToString(2);
   end;
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     aCodePage := L.ToString(3);
   //A huge size makes raylib bake an enormous glyph atlas (and can raise
   //EInvalidOp). Keep it in a sane range before it reaches the loader.
@@ -8730,7 +8722,7 @@ end;
 // is not table-injected, so slot 1 is the receiver and arguments start at 2.
 function SpriteArgBase(L: Plua_State): Integer;
 begin
-  if (L.ArgsCount >= 2) and L.IsTable(1) and L.IsTable(2) and
+  if (L.StackCount >= 2) and L.IsTable(1) and L.IsTable(2) and
     L.RawEqual(1, 2) then
     Result := 3
   else
@@ -8890,7 +8882,7 @@ begin
   // also reach it through `super(...)`, so the script arguments start at 2.
   // If slot 2 is a table too (a `super(parent, self, ...)` layout), the base
   // table is slot 2.
-  if (L.ArgsCount >= 2) and L.IsTable(2) then
+  if (L.StackCount >= 2) and L.IsTable(2) then
     b := 3
   else
     b := 2;
@@ -8898,14 +8890,14 @@ begin
   aName := '';
   aFile := '';
   aScriptFile := '';
-  if (L.ArgsCount >= b) and L.IsString(b) then
+  if (L.StackCount >= b) and L.IsString(b) then
   begin
     aArg1 := L.ToString(b);
-    if (L.ArgsCount >= b + 1) and L.IsString(b + 1) then
+    if (L.StackCount >= b + 1) and L.IsString(b + 1) then
     begin
       aName := aArg1;
       aFile := L.ToString(b + 1);
-      if (L.ArgsCount >= b + 2) and L.IsString(b + 2) then
+      if (L.StackCount >= b + 2) and L.IsString(b + 2) then
         aScriptFile := L.ToString(b + 2);
     end
     else
@@ -8992,7 +8984,7 @@ var
   handle: integer;
   CreateObj: TCreateSpriteObject;
 begin
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     aName := L.ToString(1)
   else
     aName := '';
@@ -9126,7 +9118,7 @@ var
   Sheet: TLuaImage;
   CreateObj: TCreateImageObject;
 begin
-  if L.ArgsCount < 2 then
+  if L.StackCount < 2 then
   begin
     L.PushNil;
     L.PushString('images.new: needs a width and a height');
@@ -9141,7 +9133,7 @@ begin
     Exit(2);
   end;
   aName := '';
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     aName := L.ToString(3);
   //A render texture is GL memory: create it on the Engine thread and let the
   //engine own it (Engine.Images), a script thread can neither make nor free
@@ -9171,7 +9163,7 @@ var
   CreateObj: TCreateImageObject;
 begin
   //images.sheet(w, h [, color]) = images.new + one filled rectangle.
-  if L.ArgsCount < 2 then
+  if L.StackCount < 2 then
   begin
     L.PushNil;
     L.PushString('images.sheet: needs a width and a height');
@@ -9197,7 +9189,7 @@ begin
     Sheet := TLuaImage.Create('', Script, CreateObj.Canvas);
     idx := FItems.Add(Sheet);
     Result := Sheet.RegisterImage(idx, '');
-    if L.ArgsCount >= 3 then
+    if L.StackCount >= 3 then
     begin
       FScript.AddQueueObject(TDrawSetColorObject.Create(Sheet.Sheet, ColorArg(L, 3)));
       FScript.AddQueueObject(TDrawRectangleObject.Create(Sheet.Sheet, 0, 0, aWidth, aHeight, True));
@@ -9219,7 +9211,7 @@ begin
   x := L.ToInteger(2); y := L.ToInteger(3);
   w := L.ToInteger(4); h := L.ToInteger(5);
   Fill := True;
-  if L.ArgsCount >= 7 then
+  if L.StackCount >= 7 then
     Fill := L.ToBoolean(7);
   FScript.AddQueueObject(TDrawSetColorObject.Create(Img.Sheet, ColorArg(L, 6)));
   FScript.AddQueueObject(TDrawRectangleObject.Create(Img.Sheet, x, y, w, h, Fill));
@@ -9238,7 +9230,7 @@ begin
   begin L.PushNil; L.PushString('images.circle: needs a sheet'); Exit(2); end;
   x := L.ToInteger(2); y := L.ToInteger(3); r := L.ToInteger(4);
   Fill := True;
-  if L.ArgsCount >= 6 then
+  if L.StackCount >= 6 then
     Fill := L.ToBoolean(6);
   FScript.AddQueueObject(TDrawSetColorObject.Create(Img.Sheet, ColorArg(L, 5)));
   FScript.AddQueueObject(TDrawCircleObject.Create(Img.Sheet, x, y, r, Fill));
@@ -9274,7 +9266,7 @@ begin
   w := L.ToInteger(4); h := L.ToInteger(5);
   FScript.AddQueueObject(TDrawSetColorObject.Create(Img.Sheet, ColorArg(L, 6)));
   FScript.AddQueueObject(TDrawRectangleObject.Create(Img.Sheet, x, y, w, h, True));
-  if L.ArgsCount >= 7 then
+  if L.StackCount >= 7 then
   begin
     FScript.AddQueueObject(TDrawSetColorObject.Create(Img.Sheet, ColorArg(L, 7)));
     FScript.AddQueueObject(TDrawRectangleObject.Create(Img.Sheet, x, y, w, h, False));
@@ -9320,7 +9312,7 @@ begin
       Pts[0], Pts[1], Pts[(I-1)*2], Pts[(I-1)*2+1], Pts[I*2], Pts[I*2+1], True));
     Inc(I);
   end;
-  if (L.ArgsCount >= 4) and (not L.IsNil(4)) then
+  if (L.StackCount >= 4) and (not L.IsNil(4)) then
   begin
     FScript.AddQueueObject(TDrawSetColorObject.Create(Img.Sheet, ColorArg(L, 4)));
     for I := 0 to (Length(Pts) div 2) - 1 do
@@ -9345,7 +9337,7 @@ var
 begin
   //images.atlas(name, tw, th, count, duration, fn) paints `count` frames onto
   //one sheet with fn(sheet, index, offsetX), then saves PNG + .sprite.
-  if L.ArgsCount < 6 then
+  if L.StackCount < 6 then
   begin
     L.PushNil;
     L.PushString('images.atlas: needs name, tw, th, count, duration, fn');
@@ -9465,7 +9457,7 @@ var
   Data, Src: PByte;
   Buffer: PAnsiChar;
 begin
-  if L.ArgsCount < 1 then
+  if L.StackCount < 1 then
   begin
     L.PushNil;
     L.PushString('images.pixels: needs a file name');
@@ -9484,7 +9476,7 @@ begin
     //raylib only guarantees the byte order of a known format; ask for RGBA8
     //so the copy below is four bytes a pixel, red first.
     RayLib.ImageFormat(Img, Ord(PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
-    if L.ArgsCount >= 5 then
+    if L.StackCount >= 5 then
     begin
       X := L.ToInteger(2);
       Y := L.ToInteger(3);
@@ -9563,7 +9555,7 @@ begin
         //push in the order the caller reads them: [w][h][data]
         L.PushInteger(W);
         L.PushInteger(H);
-        L.PushLStringData(Buffer, Size);
+        L.PushStringData(Buffer, Size);
         Result := 3;
       finally
         FreeMem(Buffer);
@@ -9766,15 +9758,15 @@ var
   end;
 
 begin
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     aName := L.ToString(1)
   else
     aName := '';
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
     aSize := Round(L.ToNumber(2))
   else
     aSize := 128;
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     aCount := Round(L.ToNumber(3))
   else
     aCount := 1;
@@ -9872,7 +9864,7 @@ end;
 //recursion-free.
 //The key goes on top of an unchanged idx: lua_rawget pops the key and pushes
 //the raw value in its place, leaving the frame exactly as it was found (a
-//leaked value would inflate L.ArgsCount and turn every getter into a setter).
+//leaked value would inflate L.StackCount and turn every getter into a setter).
 //0 means "not a sprite/control table".
 function GetSpriteHandle(L: Plua_State; idx: integer): integer;
 begin
@@ -10003,7 +9995,7 @@ end;
 function FirstArg(L: PLua_State): Integer;
 begin
   Result := 2;
-  if (L.ArgsCount >= 2) and L.IsTable(1) and L.IsTable(2) and
+  if (L.StackCount >= 2) and L.IsTable(1) and L.IsTable(2) and
     L.RawEqual(1, 2) then
     Result := 3;
 end;
@@ -10383,7 +10375,7 @@ begin
   with Script do
   begin
     Lua.State.BeginTable;
-    base := Lua.State.ArgsCount;
+    base := Lua.State.StackCount;
 
     Lua.State.PushValue(-1);
     Lua.State.PushInteger(AHandle);
@@ -10459,7 +10451,7 @@ var
   CreateObj: TCreateControlObject;
 begin
   Result := 1;
-  c := L.ArgsCount;
+  c := L.StackCount;
   caption := L.ToString(1);
   clsName := LowerCase(caption);
   x := 0;
@@ -10610,7 +10602,7 @@ begin
 
   if ctrl is TTyroCaptionControl then
   begin
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
     begin
       FScript.RunQueueObject(TSetControlTextObject.Create(ctrl, L.ToString(2)));
       Result := 0;
@@ -10645,7 +10637,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     FScript.RunQueueObject(TSetControlTextObject.Create(ctrl, L.ToString(2)));
     Result := 0;
@@ -10673,7 +10665,7 @@ begin
   end;
   if ctrl is TTyroCheckBox then
   begin
-    if L.ArgsCount >= 2 then
+    if L.StackCount >= 2 then
     begin
       FScript.RunQueueObject(TSetControlCheckedObject.Create(ctrl as TTyroCheckBox, L.ToBoolean(2)));
       Result := 0;
@@ -10710,7 +10702,7 @@ begin
     Exit;
   end;
   i := FirstArg(L);
-  if (i + 1) <= L.ArgsCount then
+  if (i + 1) <= L.StackCount then
   begin
     r := ctrl.BoundsRect;
     r := Rect(round(L.ToNumber(i)), round(L.ToNumber(i + 1)),
@@ -10748,7 +10740,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     r := ctrl.BoundsRect;
     r.Right := r.Left + round(L.ToNumber(2));
@@ -10778,7 +10770,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     r := ctrl.BoundsRect;
     r.Bottom := r.Top + round(L.ToNumber(2));
@@ -10807,7 +10799,7 @@ begin
     Result := 1;
     Exit;
   end;
- if L.ArgsCount >= 2 then
+ if L.StackCount >= 2 then
  begin
   FScript.RunQueueObject(TSetControlVisibleObject.Create(ctrl,
     L.ToBoolean(2)));
@@ -10945,7 +10937,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     FScript.RunQueueObject(TSetControlBorderObject.Create(ctrl, BorderOfValue(round(L.ToNumber(2)))));
     Result := 0;
@@ -10973,7 +10965,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     FScript.RunQueueObject(TSetControlMarginObject.Create(ctrl, round(L.ToNumber(2))));
     Result := 0;
@@ -11001,7 +10993,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     FScript.RunQueueObject(TSetControlPaddingObject.Create(ctrl, round(L.ToNumber(2))));
     Result := 0;
@@ -11081,7 +11073,7 @@ begin
     Result := 1;
     Exit;
   end;
- if L.ArgsCount >= 2 then
+ if L.StackCount >= 2 then
  begin
   FScript.RunQueueObject(TSetControlBackColorObject.Create(ctrl,
     IntToColor(round(L.ToNumber(2)))));
@@ -11111,7 +11103,7 @@ begin
     Result := 1;
     Exit;
   end;
- if L.ArgsCount >= 2 then
+ if L.StackCount >= 2 then
  begin
     FScript.RunQueueObject(TSetControlNameObject.Create(ctrl, L.ToString(2)));
     Result := 0;
@@ -11141,7 +11133,7 @@ begin
     Exit;
   end;
 
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     if TryAlignOfValue(L.ToString(2), aAlign) then
     begin
@@ -11181,7 +11173,7 @@ begin
     Exit;
   end;
 
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     if L.IsNil(2) or (L.IsNumber(2) and (round(L.ToNumber(2)) <= 0)) then
       newParent := Engine.Window
@@ -11232,7 +11224,7 @@ begin
     Exit;
   end;
   lb := TTyroListBox(ctrl);
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     Items := TStringList.Create;
     try
@@ -11248,7 +11240,7 @@ begin
         end;
       end
       else
-        for i := 2 to L.ArgsCount do
+        for i := 2 to L.StackCount do
           Items.Add(L.ToString(i));
       FScript.RunQueueObject(TSetControlItemsObject.Create(lb, Items));
     finally
@@ -11283,14 +11275,14 @@ begin
   end;
   lb := TTyroListBox(ctrl);
   i := FirstArg(L);
-  if i > L.ArgsCount then
+  if i > L.StackCount then
   begin
     L.PushNil;
     Result := 1;
     Exit;
   end;
   idx := round(L.ToNumber(i));
-  if (i + 1) <= L.ArgsCount then
+  if (i + 1) <= L.StackCount then
   begin
     FScript.RunQueueObject(TSetControlItemObject.Create(lb, idx, L.ToString(i + 1)));
     Result := 0;
@@ -11316,7 +11308,7 @@ begin
   else
     ctrl := GetControl(round(L.ToNumber(1)));
   i := FirstArg(L);
-  if (ctrl <> nil) and (ctrl is TTyroListBox) and (i <= L.ArgsCount) then
+  if (ctrl <> nil) and (ctrl is TTyroListBox) and (i <= L.StackCount) then
     FScript.RunQueueObject(TAddControlItemObject.Create(TTyroListBox(ctrl), L.ToString(i)));
   Result := 0;
 end;
@@ -11354,8 +11346,8 @@ begin
   //and lst:load("a.png") passes it a second time, so the file name sits one slot
   //lower than for lst.load("a.png"). The last argument is the file in every
   //accepted spelling.
-  if L.ArgsCount >= 2 then
-    aFile := L.ToString(L.ArgsCount)
+  if L.StackCount >= 2 then
+    aFile := L.ToString(L.StackCount)
   else
     aFile := '';
   if (ctrl <> nil) and (ctrl is TTyroImage) then
@@ -11385,7 +11377,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     FScript.RunQueueObject(TSetControlViewCountObject.Create(TTyroListBox(ctrl), round(L.ToNumber(2))));
     Result := 0;
@@ -11413,7 +11405,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= 2 then
+  if L.StackCount >= 2 then
   begin
     FScript.RunQueueObject(TSetControlItemIndexObject.Create(TTyroListBox(ctrl), round(L.ToNumber(2))));
     Result := 0;
@@ -11434,7 +11426,7 @@ var
 begin
   b := SpriteArgBase(L);
   aFile := Res.GuessFileName(L.ToString(b));
-  if L.ArgsCount >= b + 1 then
+  if L.StackCount >= b + 1 then
     aScriptFile := L.ToString(b + 1);
   L.GetField(1, '__name');
   if L.IsString(-1) then
@@ -11597,14 +11589,14 @@ begin
   handle := GetSpriteHandle(L, 1);
   if handle > cSpriteInvalid then
   begin
-    if L.ArgsCount >= b then
+    if L.StackCount >= b then
     begin
       if L.IsString(b) then
       begin
         //sprite:play("walk") selects that named action and starts it;
         //sprite:play("walk", 12) also overrides its frame rate.
         Engine.Sprites.SetAction(handle, L.ToString(b));
-        if L.ArgsCount >= b + 1 then
+        if L.StackCount >= b + 1 then
           Engine.Sprites.SetAnimSpeed(handle, L.ToNumber(b + 1));
       end
       else
@@ -11629,7 +11621,7 @@ var
 begin
   b := SpriteArgBase(L);
   handle := GetSpriteHandle(L, 1);
-  if L.ArgsCount >= b then
+  if L.StackCount >= b then
   begin
     if handle > cSpriteInvalid then
       L.PushBoolean(Engine.Sprites.SetAction(handle, L.ToString(b)))
@@ -12094,7 +12086,7 @@ begin
   with Script do
   begin
     Lua.State.BeginTable; //[map]
-    base := Lua.State.ArgsCount; //index of the map table
+    base := Lua.State.StackCount; //index of the map table
 
     //keep a duplicate, the -3 addressing in Register() hits the map table
     Lua.State.PushValue(-1); //[map, map]
@@ -12141,7 +12133,7 @@ var
   aName: string;
   handle: integer;
 begin
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     aName := L.ToString(1)
   else
     aName := '';
@@ -12195,15 +12187,15 @@ begin
   cols := 0;
   spacing := 0;
   margin := 0;
-  if L.ArgsCount >= b + 1 then
+  if L.StackCount >= b + 1 then
     tw := L.ToInteger(b + 1);
-  if L.ArgsCount >= b + 2 then
+  if L.StackCount >= b + 2 then
     th := L.ToInteger(b + 2);
-  if L.ArgsCount >= b + 3 then
+  if L.StackCount >= b + 3 then
     cols := L.ToInteger(b + 3);
-  if L.ArgsCount >= b + 4 then
+  if L.StackCount >= b + 4 then
     spacing := L.ToInteger(b + 4);
-  if L.ArgsCount >= b + 5 then
+  if L.StackCount >= b + 5 then
     margin := L.ToInteger(b + 5);
 
   handle := GetTileHandle(L, 1);
@@ -12321,7 +12313,7 @@ begin
     Result := 1;
     Exit;
   end;
-  if L.ArgsCount >= b + 1 then
+  if L.StackCount >= b + 1 then
   begin
     Engine.Tiles.SetSolidTile(handle, L.ToInteger(b), L.ToBoolean(b + 1));
     Result := 0;
@@ -12361,11 +12353,11 @@ begin
   x := Engine.Tiles.GetX(handle);
   y := Engine.Tiles.GetY(handle);
   scale := Engine.Tiles.GetScale(handle);
-  if L.ArgsCount >= b then
+  if L.StackCount >= b then
     x := L.ToNumber(b);
-  if L.ArgsCount >= b + 1 then
+  if L.StackCount >= b + 1 then
     y := L.ToNumber(b + 1);
-  if L.ArgsCount >= b + 2 then
+  if L.StackCount >= b + 2 then
     scale := L.ToNumber(b + 2);
   FScript.AddQueueObject(TDrawTileMapObject.Create(Engine.Tiles, handle, x, y, scale, clWhite, Engine.Board));
   Result := 0;
@@ -12631,17 +12623,17 @@ begin
   Result := 0;
   if not L.IsTable(1) then
     Exit;
-  if (L.ArgsCount >= 2) and L.IsTable(2) then
+  if (L.StackCount >= 2) and L.IsTable(2) then
     b := 3
   else
     b := 2;
 
   aName := '';
   aFile := '';
-  if (L.ArgsCount >= b) and L.IsString(b) then
+  if (L.StackCount >= b) and L.IsString(b) then
   begin
     aArg1 := L.ToString(b);
-    if (L.ArgsCount >= b + 1) and L.IsString(b + 1) then
+    if (L.StackCount >= b + 1) and L.IsString(b + 1) then
     begin
       aName := aArg1;
       aFile := L.ToString(b + 1);
@@ -12751,7 +12743,7 @@ begin
   handle := GetModelHandle(L, 1);
   if handle > cModel3DInvalid then
   begin
-    if L.ArgsCount >= b + 2 then
+    if L.StackCount >= b + 2 then
       z := L.ToNumber(b + 2)
     else
       z := Engine.Models.GetZ(handle);
@@ -12795,7 +12787,7 @@ begin
   ok := False;
   if handle > cModel3DInvalid then
   begin
-    if L.ArgsCount >= b then
+    if L.StackCount >= b then
     begin
       //a name or a number: a string hits the name path, else it is an index.
       if L.IsString(b) then
@@ -12842,9 +12834,9 @@ begin
   handle := GetModelHandle(L, 1);
   if handle > cModel3DInvalid then
   begin
-    if L.ArgsCount >= b + 2 then
+    if L.StackCount >= b + 2 then
     begin
-      if L.ArgsCount >= b + 5 then
+      if L.StackCount >= b + 5 then
         Engine.Models.SetFace(handle, L.ToNumber(b), L.ToNumber(b + 1), L.ToNumber(b + 2),
           L.ToNumber(b + 3), L.ToNumber(b + 4), L.ToNumber(b + 5))
       else
@@ -13213,7 +13205,7 @@ var
   aName: string;
   handle: integer;
 begin
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     aName := L.ToString(1)
   else
     aName := '';
@@ -13246,7 +13238,7 @@ var
   handle: integer;
   BuildObj: TShapeModelObject;
 begin
-  if (L.ArgsCount >= 1) and L.IsString(1) then
+  if (L.StackCount >= 1) and L.IsString(1) then
   begin
     aName := L.ToString(1);
     b := 2;
@@ -13256,15 +13248,15 @@ begin
     aName := '';
     b := 1;
   end;
-  if L.ArgsCount >= b then
+  if L.StackCount >= b then
     aSizeA := L.ToNumber(b)
   else
     aSizeA := ADef;
-  if L.ArgsCount >= b + 1 then
+  if L.StackCount >= b + 1 then
     aSizeB := L.ToNumber(b + 1)
   else
     aSizeB := BDef;
-  if L.ArgsCount >= b + 2 then
+  if L.StackCount >= b + 2 then
     aSizeC := L.ToNumber(b + 2)
   else
     aSizeC := CDef;
@@ -13415,7 +13407,7 @@ begin
   Result := 0;
   if (Engine = nil) or (Engine.Particles = nil) then
     Exit;
-  if L.ArgsCount < 2 then
+  if L.StackCount < 2 then
   begin
     Script.DoError('particles.emit(x, y [, count] [, options]) needs at least x and y');
     Exit;
@@ -13423,7 +13415,7 @@ begin
   Burst.X := L.ToNumber(1);
   Burst.Y := L.ToNumber(2);
   Burst.Count := 12;
-  if L.ArgsCount >= 3 then
+  if L.StackCount >= 3 then
     Burst.Count := L.ToInteger(3);
   Burst.Color := clOrange;
   Burst.Speed := 140;
@@ -13434,7 +13426,7 @@ begin
   Burst.Spread := 360;
   Burst.Direction := 0;
   Burst.Layer := 0;
-  if (L.ArgsCount >= 4) and L.IsTable(4) then
+  if (L.StackCount >= 4) and L.IsTable(4) then
   begin
     L.GetField(4, 'color');
     if L.IsString(-1) then
@@ -13505,7 +13497,7 @@ begin
   with Script do
   begin
     Lua.State.BeginTable; //[bg]
-    base := Lua.State.ArgsCount; //index of the parallax table
+    base := Lua.State.StackCount; //index of the parallax table
 
     //keep a duplicate, the -3 addressing in Register() hits the parallax table
     Lua.State.PushValue(-1); //[bg, bg]
@@ -13555,11 +13547,11 @@ begin
   aSpeed := 1.0;
   aY := 0;
   aScale := 1.0;
-  if L.ArgsCount >= b + 1 then
+  if L.StackCount >= b + 1 then
     aSpeed := L.ToNumber(b + 1);
-  if L.ArgsCount >= b + 2 then
+  if L.StackCount >= b + 2 then
     aY := L.ToNumber(b + 2);
-  if L.ArgsCount >= b + 3 then
+  if L.StackCount >= b + 3 then
     aScale := L.ToNumber(b + 3);
   LoadObj := TAddParallaxLayerObject.Create(handle, aFile, aSpeed, aY, aScale, AAnchor);
   try
@@ -13617,7 +13609,7 @@ var
   aName: string;
   handle: integer;
 begin
-  if L.ArgsCount >= 1 then
+  if L.StackCount >= 1 then
     aName := L.ToString(1)
   else
     aName := '';
@@ -13869,7 +13861,7 @@ begin
   FLua.State.Register('draw', 'text', Self, Text_func);
 end;
 
-// Look up the global handler AName and pcall it. The caller has pushed the
+// Look up the global handler AName and ProtectedCall it. The caller has pushed the
 // arguments (AArgs of them) below the handler position; an absent/ non-
 // function handler just drains the stack and is ignored.
 procedure TLuaSpriteScript.CallHandler(const AName: utf8string; AArgs: Integer);
@@ -13884,7 +13876,7 @@ begin
   end;
   if AArgs > 0 then
     FLua.State.Insert(1); //[func, args...]
-  if FLua.State.PCall(AArgs, 0, 0) <> 0 then
+  if not FLua.State.ProtectedCall(AArgs, 0) then
   begin
     Msg := FLua.State.ToString(-1);
     FLua.State.Pop(1);
@@ -13918,7 +13910,7 @@ begin
   x := L.ToNumber(1);
   y := L.ToNumber(2);
   r := L.ToNumber(3);
-  if L.ArgsCount >= 5 then
+  if L.StackCount >= 5 then
     f := L.ToBoolean(5)
   else
     f := True;
@@ -13939,7 +13931,7 @@ begin
   y := round(L.ToNumber(2));
   w := round(L.ToNumber(3));
   h := round(L.ToNumber(4));
-  if L.ArgsCount >= 6 then
+  if L.StackCount >= 6 then
     f := L.ToBoolean(6)
   else
     f := True;
@@ -14060,7 +14052,7 @@ begin
     L.PushNil;
   end;
   L.PushString(AState);
-  if L.PCall(2, 0, 0) <> 0 then
+  if not L.ProtectedCall(2, 0) then
   begin
     Script.DoError('onCollide: ' + L.ToString(-1));
     L.Pop(1);
