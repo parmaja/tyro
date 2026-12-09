@@ -99,28 +99,26 @@ local function skill_left(skill)
 end
 
 -- ---- Art from make_assets.py -----------------------------------------
-local door = sprites.new("door")
-door.load("img/door.sprite")
+local door = sprites.new("door", "img/door.sprite")
 door.layer = 1
+door:show()
 
-local ring = sprites.new("ring")
-ring.load("img/cursor.png")
+local ring = sprites.new("ring", "img/cursor.png")
 ring.layer = 5
+ring:show()
 
 -- One sprite pair (body + badge) per waddle, reused from a pool.
 local MAX_WADDLES = 12
 local pool = {}
 for i = 1, MAX_WADDLES do
-  local body = sprites.new("waddle" .. i)
-  body.load("img/waddle.sprite")
+  local body = sprites.new("waddle" .. i, "img/waddle.sprite")
   body.playing = false
   body.layer = 3
-  body.visible = false
+  body:hide()
 
-  local badge = sprites.new("badge" .. i)
-  badge.load("img/badge.sprite")
+  local badge = sprites.new("badge" .. i, "img/badge.sprite")
   badge.layer = 4
-  badge.visible = false
+  badge:hide()
 
   pool[i] = { body = body, badge = badge }
 end
@@ -129,11 +127,10 @@ end
 local function make_pool(prefix, file, layer, span, count)
   local list = {}
   for i = 1, count do
-    local s = sprites.new(prefix .. i)
-    s.load(file)
+    local s = sprites.new(prefix .. i, file)
     s.playing = false
     s.layer = layer
-    s.visible = false
+    s:hide()
     list[i] = { s = s, life = 0, span = span }
   end
   return list

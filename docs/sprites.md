@@ -10,7 +10,8 @@ positioned with `move` or by setting `x`/`y` properties.
 
 | Function | Description |
 |----------|-------------|
-| `sprites.new("name"?)` | Create a new sprite. Optional name registers it for lookup. |
+| `sprites.new("name"?)` | Create a new sprite. Optional name registers it for lookup. **The new sprite starts hidden** — call `show()` (or set `visible = true`) when it is ready. |
+| `sprites.new("name", "file1" [, "file2" ...])` | Create a sprite and load its files in the same call. Every file argument is classified by extension: an image (`.png`, `.aseprite`, `.ase`, `.sprite`, `.bmp`, `.jpg`, `.jpeg`, `.gif`, `.tga`, `.qoi`) becomes the sprite's texture, a script (`.tyro`, `.lua`, `.pluto`) becomes its per-sprite script — so `sprites.new("hero", "hero.png", "hero.tyro")` builds, loads and animates it in one step. Two images or two scripts in one call raise an error. `sprites.new("hero.png")` (a lone file argument) names the sprite after the file's base name. |
 | `sprites.puff("name"? [, size] [, count])` | Create a sprite carrying an **engine-built soft puff texture** (no file, like `models.sphere`): a solid core with a feathered, lumpy rim — the arcade building block for clouds and smoke. `size` is the texture in pixels (default 128). `count` above 1 builds that many puffs in one hop and returns a table of them, named `name1..nameN`. Stack a few with jittered position/scale/alpha and their soft edges fuse into one fluffy mass. |
 | `sprites.blob("name"? [, size] [, count])` | The **crisp-rim twin** of `sprites.puff`: the same lumpy, wobbled silhouette, but the alpha cuts off at the coast within a pixel instead of feathering — an organic shape with a sharp edge (islands, rocks, hard-edged decor that must not look fluffy). Same `size`/`count`/batch behaviour as `sprites.puff`. |
 | `sprites("name")` | Look up a sprite by name (returns the sprite object or `nil`). |
@@ -133,7 +134,7 @@ across frames.
 | Method | Description |
 |--------|-------------|
 | `sprite:load("image.png")` | Load a texture from file into this sprite. `.aseprite`/`.ase` files load every frame as an animation. `.sprite` files (a ZIP holding a PNG texture + a TexturePacker/Phaser/PixiJS JSON atlas) load every atlas frame as an animation frame. |
-| `sprite:show()` | Make the sprite visible (shown by default). |
+| `sprite:show()` | Make the sprite visible. A sprite is **hidden when created**; call this when its texture is in place. |
 | `sprite:hide()` | Hide the sprite from rendering. |
 | `sprite:move(x, y)` | Set the sprite's position. |
 | `sprite:width()` | Return the texture width in pixels. |
@@ -158,7 +159,7 @@ across frames.
 | `sprite.y` | `number` | Y position of the sprite's centre (read/write). |
 | `sprite.angle` | `number` | Rotation in degrees (read/write). |
 | `sprite.scale` | `number` | Scale factor, 1.0 = original size (read/write). |
-| `sprite.visible` | `boolean` | Whether the sprite is drawn (read/write). |
+| `sprite.visible` | `boolean` | Whether the sprite is drawn (read/write). A new sprite starts `false`; `show()` sets it `true`. |
 | `sprite.frames` | `number` | Number of animation frames (read-only). |
 | `sprite.frame` | `number` | Current animation frame, 0-based (read/write). |
 | `sprite.playing` | `boolean` | Whether the animation is running (read/write). |
@@ -185,13 +186,13 @@ window.show(640, 480)
 canvas.color(colors.black)
 canvas.clear()
 
-mysprite1 = sprites.new("player")
-mysprite1.load("richard-say.png")
+mysprite1 = sprites.new("player", "richard-say.png")
 mysprite1.show()
 mysprite1.move(100, 200)
 
 mysprite2 = sprites.new()
 mysprite2.load("richard-say.png")
+mysprite2.show()
 mysprite2.move(300, 100)
 mysprite2.angle = 45
 mysprite2.scale = 0.5

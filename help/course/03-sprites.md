@@ -2,7 +2,8 @@
 
 **Goal:** use sprites, a score and a collision check — the heart of most games.
 
-Sprites need no image files: `sprites.blob()` bakes a soft shape for you.
+Sprites need no image files: `sprites.blob()` bakes a soft shape for you. A new
+sprite starts hidden, so `show()` it once it is where you want it.
 
 ```lua
 window.show(640, 480)
@@ -11,6 +12,7 @@ world.backcolor = "navy"
 local player = sprites.blob("hero", 48)
 player.tint = colors.cyan
 player.x, player.y = 320, 420
+player:show()
 
 local stars = {}
 for i = 1, 6 do
@@ -18,6 +20,7 @@ for i = 1, 6 do
   s.tint = colors.gold
   s.x = math.random(40, 600)
   s.y = -20
+  s:show()
   stars[i] = s
 end
 

@@ -89,7 +89,8 @@ splash, then wake the world when the scene (and the queue) is ready:
 local boot = 0
 
 function init()
-    sprites.blob("player", 32)
+    local player = sprites.blob("player", 32)
+    player:show()
     screen.clear("black")
     screen.text(10, 10, "LOADING ...")
     boot = 0.8
@@ -170,6 +171,7 @@ window.show(640, 480)
 
 local bomb = sprites.puff("bomb", 32)
 bomb:move(320, 240)
+bomb:show()
 
 after(2000, function()           -- one shot: two seconds of scene time
   bomb.visible = false
@@ -218,6 +220,7 @@ asleep during `pause()`.
 window.show(640, 480)
 local cat = sprites.blob("cat", 96)
 cat.x, cat.y, cat.tint = 80, 240, rgb(140, 220, 160)
+cat:show()
 
 -- the punch pattern: write 0 at once, spring up to 1
 tween.from(cat, "scale", 0, 1, 320, "backout")
@@ -295,9 +298,11 @@ a mouse-leashed ball and a gearless motor at once.
 hook = sprites.blob("hook", 32)    -- the bolt in the ceiling
 hook.kind = "static"
 hook.x, hook.y = 320, 80
+hook:show()
 
 ball = sprites.blob("ball", 44)
 ball.x, ball.y = 420, 80           -- 100 px to the side
+ball:show()
 collision.joint(hook, ball)        -- ...and it swings
 ```
 

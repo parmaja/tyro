@@ -53,6 +53,7 @@ ball.radius = 12
 ball.collide = true
 ball.bouncy = 0.7
 ball.x, ball.y = 80, 20
+ball:show()
 
 local gate = sprites.puff("gate", 24)
 gate.kind = "static"
@@ -60,6 +61,7 @@ gate.collide = true
 gate.radius = 40
 gate.sensor = true            -- a trigger the ball falls straight through
 gate.x, gate.y = 160, 100
+gate:show()
 
 function update(dt)
   collision.pump() -- fires ball.onCollide for the touches under the gate

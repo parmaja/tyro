@@ -92,8 +92,7 @@ local function make_pool(filename, baseScale)
           return sp
         end
       end
-      local sp = sprites.new()
-      sp.load(self.tex)
+      local sp = sprites.new(nil, self.tex)
       sp.scale = self.scale
       sp.visible = true
       self.items[#self.items + 1] = sp

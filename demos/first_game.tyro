@@ -20,6 +20,7 @@ local speed = 320
 local ship = sprites.blob("first_ship", 56)
 ship.tint = colors.cyan
 ship.x, ship.y = W / 2, H - 50
+ship:show()
 
 local stars = {}
 for i = 1, 8 do

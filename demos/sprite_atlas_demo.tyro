@@ -29,21 +29,21 @@ canvas.color = colors.black
 canvas.clear()
 
 -- the loaded atlas, played in the middle of the screen
-walk = sprites.new("walk")
-walk.load("sprite_sheet.sprite")
+walk = sprites.new("walk", "sprite_sheet.sprite")
 walk.x = 380
 walk.y = 200
 walk:play(8)
+walk:show()
 
 -- a row of still copies, one per atlas frame, so every frame is visible
 local strip = {}
 for i = 0, walk.frames - 1 do
-  local s = sprites.new()
-  s.load("sprite_sheet.sprite")
+  local s = sprites.new("strip" .. i, "sprite_sheet.sprite")
   s.scale = 1
   s.x = 110 + i * 90
   s.y = 320
   s.frame = i          -- hold this frame (no play => it stays put)
+  s:show()
   strip[i] = s
 end
 

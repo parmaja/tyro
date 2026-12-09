@@ -69,8 +69,7 @@ local function onPigHit(rec, other, st)
 end
 
 local function addBox(tex, x, y, mass)
-  local s = sprites.new()
-  s.load(tex)
+  local s = sprites.new(nil, tex)
   s.kind     = "dynamic"
   s.collide  = true
   s.mass     = mass
@@ -78,12 +77,12 @@ local function addBox(tex, x, y, mass)
   s.bouncy   = 0.05
   s.x = x
   s.y = y
+  s:show()
   boxes[#boxes + 1] = {s = s, x = x, y = y}
 end
 
 local function addPig(x, y)
-  local s = sprites.new("pig" .. (#pigs + 1))
-  s.load("ab_pig.png")
+  local s = sprites.new("pig" .. (#pigs + 1), "ab_pig.png")
   s.kind     = "dynamic"
   s.collide  = true
   s.radius   = PIG_R
@@ -92,20 +91,21 @@ local function addPig(x, y)
   s.bouncy   = 0.15
   s.x = x
   s.y = y
+  s:show()
   local rec = {s = s, x = x, y = y, popped = false}
   s.onCollide = function(other, st) onPigHit(rec, other, st) end
   pigs[#pigs + 1] = rec
 end
 
 local function buildLevel()
-  ground = sprites.new("ground")
-  ground.load("ab_ground.png")
+  ground = sprites.new("ground", "ab_ground.png")
   ground.kind    = "static"
   ground.collide = true
   -- Texture is 3200x240. Center it so the grass top sits at y=440 and the
   -- slab spans x=-800..2400 (well past the window) to catch fly-away debris.
   ground.x = 800
   ground.y = 440 + 120
+  ground:show()
 
   -- left tower: two posts, a beam, a crate
   addBox("ab_plank.png", 470, 380, 1.0)
@@ -121,8 +121,7 @@ local function buildLevel()
   addPig(515, 422)   -- sheltered on the ground
   addPig(700, 278)   -- on the long beam
 
-  bird = sprites.new("bird")
-  bird.load("ab_bird.png")
+  bird = sprites.new("bird", "ab_bird.png")
   bird.kind     = "dynamic"
   bird.radius   = BIRD_R
   bird.mass     = 2.0
@@ -131,6 +130,7 @@ local function buildLevel()
   bird.collide  = false
   bird.x = ANCHOR_X
   bird.y = ANCHOR_Y
+  bird:show()
   bird.onCollide = function(other, st)
     if st == "enter" and speed2(bird.vx, bird.vy) > 260 then
       music.sound(170, 40)

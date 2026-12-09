@@ -8729,6 +8729,29 @@ begin
     Result := 2;
 end;
 
+{ What a file argument to sprites.new() is: the picture that becomes the
+  sprite's texture, the per-sprite script that animates it, or a plain name.
+  sprites.new() classifies every string argument by its extension, so
+  sprites.new("hero", "hero.png", "hero.tyro") builds the sprite, loads the
+  texture and attaches the script in one call. }
+type
+  TSpriteFileKind = (sfkName, sfkImage, sfkScript);
+
+function SpriteFileKind(const AFileName: string): TSpriteFileKind;
+var
+  ext: string;
+begin
+  ext := LowerCase(ExtractFileExt(AFileName));
+  if (ext = '.png') or (ext = '.aseprite') or (ext = '.ase') or
+     (ext = '.sprite') or (ext = '.bmp') or (ext = '.jpg') or
+     (ext = '.jpeg') or (ext = '.gif') or (ext = '.tga') or (ext = '.qoi') then
+    Result := sfkImage
+  else if (ext = '.tyro') or (ext = '.lua') or (ext = '.pluto') then
+    Result := sfkScript
+  else
+    Result := sfkName;
+end;
+
 // Copy the string-keyed fields from the class table at ASrcIdx onto the
 // instance at AAbsIdx. Metamethod-like names ('__...') are skipped, and a
 // field the instance already carries raw is kept, so engine-bound methods
@@ -8865,11 +8888,13 @@ end;
 // Also supports `new Sprite("ship.png")`: if only one string argument is given
 // and it carries an image/sprite extension (.png, .aseprite, .ase, .sprite,
 // .bmp, .jpg, .jpeg, .gif), it is treated as the texture file to load immediately
-// and its base name becomes the sprite name.
+// and its base name becomes the sprite name. As with sprites.new(), the files
+// are classified by extension: an image becomes the texture, a script the
+// per-sprite script, and two of either raises.
 function TLuaSprite.Construct_func(L: Plua_State): integer; cdecl;
 var
-  b: Integer;
-  aArg1, aName, aFile, aScriptFile, ext: string;
+  b, i, aImages, aScripts: Integer;
+  aArg, aName, aFile, aScriptFile: string;
   handle: Integer;
   CreateObj: TCreateSpriteObject;
   LoadObj: TLoadSpriteObject;
@@ -8890,28 +8915,58 @@ begin
   aName := '';
   aFile := '';
   aScriptFile := '';
-  if (L.StackCount >= b) and L.IsString(b) then
+  aImages := 0;
+  aScripts := 0;
+  for i := b to L.StackCount do
   begin
-    aArg1 := L.ToString(b);
-    if (L.StackCount >= b + 1) and L.IsString(b + 1) then
+    if not L.IsString(i) then
+      Continue;
+    aArg := L.ToString(i);
+    if (i = b) and (L.StackCount = b) then
     begin
-      aName := aArg1;
-      aFile := L.ToString(b + 1);
-      if (L.StackCount >= b + 2) and L.IsString(b + 2) then
-        aScriptFile := L.ToString(b + 2);
-    end
-    else
-    begin
-      ext := LowerCase(ExtractFileExt(aArg1));
-      if (ext = '.png') or (ext = '.aseprite') or (ext = '.ase') or
-         (ext = '.sprite') or (ext = '.bmp') or (ext = '.jpg') or
-         (ext = '.jpeg') or (ext = '.gif') then
-      begin
-        aFile := aArg1;
-        aName := ChangeFileExt(ExtractFileName(aArg1), '');
-      end
+      // A lone argument: a file names the sprite after itself, else it is a name.
+      case SpriteFileKind(aArg) of
+        sfkImage:
+          begin
+            aFile := aArg;
+            aName := ChangeFileExt(ExtractFileName(aArg), '');
+            Inc(aImages);
+          end;
+        sfkScript:
+          begin
+            aScriptFile := aArg;
+            aName := ChangeFileExt(ExtractFileName(aArg), '');
+            Inc(aScripts);
+          end;
       else
-        aName := aArg1;
+        aName := aArg;
+      end;
+      Continue;
+    end;
+    if i = b then
+    begin
+      aName := aArg;
+      Continue;
+    end;
+    case SpriteFileKind(aArg) of
+      sfkImage:
+        begin
+          if aImages > 0 then
+            L.Error('new Sprite: two images given (' + aFile + ', ' + aArg +
+              ') - a sprite has one texture');
+          aFile := aArg;
+          Inc(aImages);
+        end;
+      sfkScript:
+        begin
+          if aScripts > 0 then
+            L.Error('new Sprite: two scripts given (' + aScriptFile + ', ' +
+              aArg + ') - a sprite has one script');
+          aScriptFile := aArg;
+          Inc(aScripts);
+        end;
+    else
+      L.Error('new Sprite: ''' + aArg + ''' is neither an image nor a script');
     end;
   end;
 
@@ -8941,17 +8996,18 @@ begin
         L.RawSet(b - 1);
         L.PushValue(b - 1);
         L.SetRegistryRef(cSpriteRegistryBase + handle);
-        if aScriptFile <> '' then
-        begin
-          ScriptObj := TLoadSpriteScriptObject.Create(Script, handle, aScriptFile);
-          FScript.AddQueueObject(ScriptObj);
-        end;
       end
       else
         Script.DoError('Sprite not loaded: ' + aFile);
     finally
       LoadObj.Free;
     end;
+  end;
+
+  if (aScriptFile <> '') and (handle > cSpriteInvalid) then
+  begin
+    ScriptObj := TLoadSpriteScriptObject.Create(Script, handle, aScriptFile);
+    FScript.AddQueueObject(ScriptObj);
   end;
 end;
 
@@ -8977,17 +9033,83 @@ begin
   Result := RegisterSprite(AHandle);
 end;
 
-// Sprites.new("name"?) -> creates a new sprite object, returns it on Lua stack
+// Sprites.new([name [, file1 [, file2 ...]]]) -> creates a new sprite object,
+// returns it on the Lua stack. Every string after the name is a file the sprite
+// picks up immediately: an image (.png, .aseprite, .sprite, ...) becomes its
+// texture and a script (.tyro, .lua) becomes its per-sprite script - so
+// sprites.new("hero", "hero.png", "hero.tyro") builds, loads and animates it in
+// one call. Two images or two scripts in one call are a mistake and raise.
+// A single argument that carries a file extension is taken as the file, its
+// base name becoming the sprite name (sprites.new("hero.png")).
 function TLuaSprites.New_func(L: Plua_State): integer; cdecl;
 var
-  aName: string;
+  aName, aFile, aScriptFile, aArg: string;
+  i, aImages, aScripts: integer;
   handle: integer;
   CreateObj: TCreateSpriteObject;
+  LoadObj: TLoadSpriteObject;
+  ScriptObj: TLoadSpriteScriptObject;
 begin
-  if L.StackCount >= 1 then
-    aName := L.ToString(1)
-  else
-    aName := '';
+  aName := '';
+  aFile := '';
+  aScriptFile := '';
+  aImages := 0;
+  aScripts := 0;
+  // Walk the string arguments. With two or more, slot 1 names the sprite and the
+  // rest are files; a lone string that is itself a file names the sprite after
+  // its base name.
+  for i := 1 to L.StackCount do
+  begin
+    if not L.IsString(i) then
+      Continue;
+    aArg := L.ToString(i);
+    if (i = 1) and (L.StackCount = 1) then
+    begin
+      case SpriteFileKind(aArg) of
+        sfkImage:
+          begin
+            aFile := aArg;
+            aName := ChangeFileExt(ExtractFileName(aArg), '');
+            Inc(aImages);
+          end;
+        sfkScript:
+          begin
+            aScriptFile := aArg;
+            aName := ChangeFileExt(ExtractFileName(aArg), '');
+            Inc(aScripts);
+          end;
+      else
+        aName := aArg;
+      end;
+      Continue;
+    end;
+    if i = 1 then
+    begin
+      aName := aArg;
+      Continue;
+    end;
+    case SpriteFileKind(aArg) of
+      sfkImage:
+        begin
+          if aImages > 0 then
+            L.Error('sprites.new: two images given (' + aFile + ', ' + aArg +
+              ') - a sprite has one texture');
+          aFile := aArg;
+          Inc(aImages);
+        end;
+      sfkScript:
+        begin
+          if aScripts > 0 then
+            L.Error('sprites.new: two scripts given (' + aScriptFile + ', ' +
+              aArg + ') - a sprite has one script');
+          aScriptFile := aArg;
+          Inc(aScripts);
+        end;
+    else
+      L.Error('sprites.new: ''' + aArg + ''' is neither an image nor a script');
+    end;
+  end;
+
   // Create the sprite object immediately on the Engine thread so script-only
   // ("texture-less") sprites get a real handle; load() swaps the texture in place.
   CreateObj := TCreateSpriteObject.Create(aName);
@@ -9007,6 +9129,36 @@ begin
     L.PushString(aName);
     L.SetField(-2, '__name');
   end;
+
+  // The image, if any, loads into the sprite we just made.
+  if (aFile <> '') and (handle > cSpriteInvalid) then
+  begin
+    aFile := Res.GuessFileName(aFile);
+    LoadObj := TLoadSpriteObject.Create(aFile, aName, handle);
+    try
+      LoadObj.Run(Script.Thread);
+      handle := LoadObj.HandleResult;
+      if handle > cSpriteInvalid then
+      begin
+        L.PushInteger(handle);
+        L.SetField(-2, '__handle');
+        L.PushValue(-1);
+        L.SetRegistryRef(cSpriteRegistryBase + handle);
+      end
+      else
+        Script.DoError('Sprite not loaded: ' + aFile);
+    finally
+      LoadObj.Free;
+    end;
+  end;
+
+  // The script, if any, is compiled on the engine queue like loadscript().
+  if (aScriptFile <> '') and (handle > cSpriteInvalid) then
+  begin
+    ScriptObj := TLoadSpriteScriptObject.Create(Script, handle, aScriptFile);
+    FScript.AddQueueObject(ScriptObj);
+  end;
+
   Result := 1;
 end;
 

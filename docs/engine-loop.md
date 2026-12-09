@@ -69,6 +69,7 @@ local boot = 0
 
 function init()
     player = sprites.blob("player", 32)
+    player:show()
     -- ...build the rest of the scene here...
     screen.clear("black")
     screen.text(10, 10, "LOADING ...")

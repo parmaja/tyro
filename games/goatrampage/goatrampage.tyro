@@ -85,9 +85,9 @@ stamp_tiles()
 
 -- ---- Sprite helpers ---------------------------------------------------
 local function new_sprite(file, layer)
-  local s = sprites.new()
-  s.load(file)
+  local s = sprites.new(nil, file)
   s.layer = layer
+  s:show()
   return s
 end
 

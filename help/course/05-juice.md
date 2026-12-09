@@ -14,6 +14,7 @@ world.backcolor = rgb(16, 40, 84)
 local bubble = sprites.blob("b", 96)
 bubble.tint = rgb(120, 190, 255)
 bubble.x, bubble.y = 320, 500
+bubble:show()
 
 tween.from(bubble, "scale", 0, 1, 340, "backout")
 tween(bubble, "y", -70, 3000, "linear")

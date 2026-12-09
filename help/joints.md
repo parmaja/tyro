@@ -9,9 +9,11 @@ your side.
 local hook = sprites.blob("hook", 32)
 hook.kind = "static"              -- the anchor: bolts do not move
 hook.x, hook.y = 320, 80
+hook:show()
 
 local ball = sprites.blob("ball", 44)
 ball.x, ball.y = 420, 80          -- 100 px to the side
+ball:show()
 collision.joint(hook, ball)       -- a pin keeps them 100 px apart - a pendulum!
 ```
 

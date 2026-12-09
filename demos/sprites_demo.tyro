@@ -2,7 +2,8 @@
 -- sprites_demo.tyro  Sprite loading, drawing, moving & transforms
 --======================================================================
 -- Demonstrates the Sprites system:
---   sprites.new("name")     - create a named spirit
+--   sprites.new("name")     - create a named sprite (starts hidden)
+--   sprites.new("name", "image.png") - create it and load its texture at once
 --   spirit:load("image.png") - load a texture into the spirit
 --   spirit:show()            - make the spirit visible
 --   spirit:hide()            - make the sprite invisible
@@ -14,20 +15,20 @@
 --   sprites("name")          - look up a spirit by name
 --   sprites.find("name")     - same as above, returns spirit or nil
 --
--- The engine draws all visible spirits every frame automatically.
+-- A new sprite starts hidden; call show() (or set visible = true) when it
+-- is ready. The engine draws all visible sprites every frame automatically.
 --======================================================================
 
 window.show(640, 480)
 canvas.color = colors.black
 canvas.clear()
 
--- Create a spirit named "player"
-local player = sprites.new("player")
-player.load("richard-say.png")
+-- Create a spirit named "player", loading its texture in the same call
+local player = sprites.new("player", "richard-say.png")
 player.show()
 player.move(100, 200)
 
--- Create a second spirit without a name
+-- Create a second spirit without a name (two-step: new + load)
 local ghost = sprites.new()
 ghost.load("richard-say.png")
 ghost.show()

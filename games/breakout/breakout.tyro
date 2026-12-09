@@ -77,25 +77,24 @@ shader.value = crt_on and 0.55 or 0.0
 -- -----------------------------------------------------------------------------
 -- sprites
 -- -----------------------------------------------------------------------------
-local paddle_sp = sprites.new("brk_paddle")
-paddle_sp.load("img/paddle.png")
+local paddle_sp = sprites.new("brk_paddle", "img/paddle.png")
 paddle_sp.layer = 30
+paddle_sp:show()
 
 local ball_sp = {}
 for i = 1, D.MAX_BALLS do
-  local sp = sprites.new("brk_ball_" .. i)
-  sp.load("img/ball.png")
+  local sp = sprites.new("brk_ball_" .. i, "img/ball.png")
   sp.layer = 31
+  sp:hide()
   ball_sp[i] = sp
 end
 
 -- Capsule badges: one pooled atlas sprite per possible capsule on screen.
 local pu_pool = {}
 for i = 1, D.PU_MAX_ACTIVE do
-  local sp = sprites.new("brk_pu_" .. i)
-  sp.load("img/powerups.sprite")
+  local sp = sprites.new("brk_pu_" .. i, "img/powerups.sprite")
   sp.layer = 28
-  sp.hide()
+  sp:hide()
   pu_pool[i] = sp
 end
 

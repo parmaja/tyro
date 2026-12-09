@@ -31,11 +31,13 @@ for i = 1, 6 do
   a.tint = rgb(120, 128, 150)
   a.x = 60 + (i - 1) * 96
   a.y = 56
+  a:show()
 
   local b = sprites.blob("pb" .. i, 44)
   b.tint = PALETTE[i]
   b.x = a.x + rope_len(i)                       -- start pulled aside
   b.y = a.y
+  b:show()
   ropes[i] = { a, b }
 end
 -- the joints come after the sprites stand where the swing starts: a pin
@@ -49,9 +51,11 @@ local hand = sprites.blob("hand", 24)
 hand.kind = "kinematic"
 hand.tint = rgb(90, 100, 130)
 hand.x, hand.y = 620, 300
+hand:show()
 local pet = sprites.blob("pet", 48)
 pet.tint = rgb(255, 190, 90)
 pet.x, pet.y = 620, 380
+pet:show()
 collision.joint(hand, pet, { kind = "slide", min = 26, max = 84 })
 
 -- ---- the corner motor: a pivot pins the hands to one shaft, and a
@@ -60,9 +64,11 @@ local dial = sprites.blob("dial", 32)
 dial.kind = "kinematic"
 dial.tint = rgb(140, 148, 170)
 dial.x, dial.y = 656, 424
+dial:show()
 local spinner = sprites.blob("spinner", 44)
 spinner.tint = rgb(255, 150, 90)
 spinner.x, spinner.y = 656, 424
+spinner:show()
 
 local function string_the_motor()
   collision.joint(dial, spinner)   -- no length, same spot: a pivot

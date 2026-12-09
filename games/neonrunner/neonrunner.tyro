@@ -52,11 +52,10 @@ end
 -- Sprite Pools and Management
 -- -----------------------------------------------------------------------------
 local function make_sprite(name, file)
-  local sp = sprites.new(name)
+  local sp = sprites.new(name, file)
   if sp then
-    sp.load(file)
     sp.layer = 20
-    sp.hide()
+    sp:hide()
   end
   return sp
 end

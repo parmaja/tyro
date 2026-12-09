@@ -101,6 +101,7 @@ the shake.
 ```lua
 window.show(640, 480)
 local hero = sprites.puff("hero", 32)
+hero:show()
 
 function update(dt)
   hero:move(hero.x + 80 * dt, hero.y)

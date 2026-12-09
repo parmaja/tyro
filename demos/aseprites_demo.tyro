@@ -29,30 +29,30 @@ canvas.color = colors.black
 canvas.clear()
 
 -- three showcase sprites, one per animation, so all are visible at once
-idleS = sprites.new("idle")
-idleS.load("aseprites/16x32 Idle.aseprite")
+idleS = sprites.new("idle", "aseprites/16x32 Idle.aseprite")
 idleS.x = 110
 idleS.y = 150
 idleS:play(7)
+idleS:show()
 
-walkS = sprites.new("walk")
-walkS.load("aseprites/16x32 Walk.aseprite")
+walkS = sprites.new("walk", "aseprites/16x32 Walk.aseprite")
 walkS.x = 400
 walkS.y = 150
 walkS:play(10)
+walkS:show()
 
-runS = sprites.new("run")
-runS.load("aseprites/16x32 Run.aseprite")
+runS = sprites.new("run", "aseprites/16x32 Run.aseprite")
 runS.x = 690
 runS.y = 150
 runS:play(14)
+runS:show()
 
 -- the controllable hero
-hero = sprites.new("hero")
-hero.load("aseprites/16x32 Idle.aseprite")
+hero = sprites.new("hero", "aseprites/16x32 Idle.aseprite")
 hero.x = 384
 hero.y = 336
 hero:play(7)
+hero:show()
 
 -- scrolling ground marks, drawn each frame
 local scroll = 0

@@ -476,6 +476,9 @@ end;
 constructor TSprite.Create(AHandle: Integer; ATexture: TTexture2D; const AName: string);
 begin
   inherited Create(AHandle, AName);
+  //New sprites start hidden: a script shows one with show()/visible = true once
+  //its texture is in place, so a half-built sprite never flashes on screen.
+  Visible := False;
   Texture := ATexture;
   FlipH := False;
   FlipV := False;

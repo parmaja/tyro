@@ -32,6 +32,7 @@ puck.collide = true
 puck.kind = "kinematic"
 puck.radius = 22
 puck.x, puck.y = 80, 420
+puck:show()
 
 on("update", function()
   -- the frame beat without writing a global update(): the bus is the loop
