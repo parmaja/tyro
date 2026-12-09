@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: parmaja/miniLua
-          path: lua
+          path: miniLua
 
       # Lazarus supplies lazbuild and the LCL packages required by tyro.lpi.
       - name: Install Lazarus

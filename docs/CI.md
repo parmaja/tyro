@@ -10,7 +10,7 @@
 ## What the workflow does
 
 1. Checks out `tyro` plus the two sibling packages it compiles against:
-   `minilib` (`..\minilib`) and `miniLua` (`..\lua`).
+   `minilib` (`..\minilib`) and `miniLua` (`..\miniLua`).
 2. Installs stable Lazarus with `gcarreno/setup-lazarus@v3` for `lazbuild` and
    the LCL packages. FPC 3.3.x is not bundled with any stable Lazarus, so the
    workflow downloads the official daily win64 snapshot

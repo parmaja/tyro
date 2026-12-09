@@ -15,9 +15,9 @@ split big tasks into subtasks).
 
 - Real Lua sandbox: `io`, `os`, `dofile`, `loadfile`, `package`, `debug` removed;
   `require` and `openfile` restricted to the workspace
-  (`..\lua\LuaClasses.pas:491-541`, `TyroLua.pas:6323,6440`).
+  (`..\miniLua\LuaClasses.pas:491-541`, `TyroLua.pas:6323,6440`).
 - Runaway top-level loops: count hook every 100 instructions
-  (`..\lua\LuaClasses.pas:365-375,543-544`; `TyroLua.pas:3004-3011`).
+  (`..\miniLua\LuaClasses.pas:365-375,543-544`; `TyroLua.pas:3004-3011`).
 - Workpath is the script's directory (`TyroEngines.pas:2980-2989`) with a
   documented asset search chain (`TyroClasses.pas:1771-1803`).
 - F2 script editor: syntax highlight, 100-step undo/redo, error-line jump
@@ -368,5 +368,5 @@ split big tasks into subtasks).
 
 [`ROADMAP.md`](ROADMAP.md) P7 says `L.ToString` folds UTF-8 through the system
 ANSI codepage. Current `TLuaHelper.ToString` / `PushString`
-(`..\lua\LuaClasses.pas:658-662,741-744`) explicitly preserve UTF-8. Re-verify
+(`..\miniLua\LuaClasses.pas:658-662,741-744`) explicitly preserve UTF-8. Re-verify
 before scheduling that work.

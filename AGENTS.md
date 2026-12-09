@@ -28,7 +28,7 @@ You have full access to the current folder and this relative paths.
 
 - `.\`
 - `..\minilib`
-- `..\lua\`
+- `..\miniLua\`
 
 ## Git Commit Guidelines
 

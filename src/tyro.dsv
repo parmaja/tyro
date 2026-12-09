@@ -98,15 +98,6 @@ Elisions=
 Bookmarks=
 EditViewName=c:\program files (x86)\embarcadero\studio\37.0\source\rtl\win\Winapi.Windows.pas
 
-[ClosedView_RDpcbGFiXHBhc2NhbFx0eXJvXHNyY1xsdWFcTHVhQVBJLnBhcw==]
-Module=D:\lab\pascal\tyro\src\lua\LuaAPI.pas
-CursorX=1
-CursorY=795
-TopLine=785
-LeftCol=1
-Elisions=
-Bookmarks=
-EditViewName=D:\lab\pascal\tyro\src\lua\LuaAPI.pas
 [ClosedView_YzpccHJvZ3JhbSBmaWxlcyAoeDg2KVxlbWJhcmNhZGVyb1xzdHVkaW9cMzcuMFxzb3VyY2VccnRs
 XHdpblxXaW5hcGkuV2luZG93cy5wYXM=]
 Module=c:\program files (x86)\embarcadero\studio\37.0\source\rtl\win\Winapi.Windows.pas
@@ -168,15 +159,6 @@ Elisions=
 Bookmarks=
 EditViewName=D:\lab\pascal\tyro\src\tyrolib\TyroInput.pas
 
-[ClosedView_RDpcbGFiXHBhc2NhbFx0eXJvXHNyY1xsdWFcTHVhQ2xhc3Nlcy5wYXM=]
-Module=D:\lab\pascal\tyro\src\lua\LuaClasses.pas
-CursorX=13
-CursorY=667
-TopLine=658
-LeftCol=1
-Elisions=
-Bookmarks=
-EditViewName=D:\lab\pascal\tyro\src\lua\LuaClasses.pas
 [ClosedView_YzpccHJvZ3JhbSBmaWxlcyAoeDg2KVxlbWJhcmNhZGVyb1xzdHVkaW9cMzcuMFxTT1VSQ0VcUlRM
 XFNZU1xTeXN0ZW0ucGFz]
 Module=c:\program files (x86)\embarcadero\studio\37.0\SOURCE\RTL\SYS\System.pas
@@ -618,15 +600,15 @@ Elisions=
 Bookmarks=
 EditViewName=d:\lab\pascal\minilib\socket\source\mnConnections.pas
 
-[ClosedView_RDpcbGFiXHBhc2NhbFxsdWFcTHVhQ2xhc3Nlcy5wYXM=]
-Module=D:\lab\pascal\lua\LuaClasses.pas
+[ClosedView_RDpcbGFiXHBhc2NhbFxtaW5pTHVhXEx1YUNsYXNzZXMucGFz]
+Module=D:\lab\pascal\miniLua\LuaClasses.pas
 CursorX=13
 CursorY=52
 TopLine=28
 LeftCol=1
 Elisions=
 Bookmarks=
-EditViewName=D:\lab\pascal\lua\LuaClasses.pas
+EditViewName=D:\lab\pascal\miniLua\LuaClasses.pas
 [ClosedView_YzpccHJvZ3JhbSBmaWxlcyAoeDg2KVxlbWJhcmNhZGVyb1xzdHVkaW9cMzcuMFxzb3VyY2VccnRs
 XGNvbW1vblxTeXN0ZW0uQ2xhc3Nlcy5wYXM=]
 Module=c:\program files (x86)\embarcadero\studio\37.0\source\rtl\common\System.Classes.pas
