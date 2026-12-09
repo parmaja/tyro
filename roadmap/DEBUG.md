@@ -24,11 +24,12 @@ project that embeds Lua can reuse it.
 - `miniLua` ships only `LuaAPI.pas` + `LuaClasses.pas` (`minilua.lpk`) and has **no sockets**.
   So the client must be **transport-agnostic**: it speaks over an injected read/write
   abstraction, and each host (Tyro, or another project) supplies the concrete transport.
-- Proposed: a new unit **`miniLua/LuaDebugger.pas`** plus a small package
-  **`miniLua/luadebugger.lpk`** that *requires* `minilua.lpk`. This keeps the miniLua core
-  lean and makes the debugger opt-in.
-  - *Alternative (simpler, slightly less clean):* add `LuaDebugger.pas` as a unit of the
-    existing `minilua.lpk`. **Decide before Subtask 1.**
+- **Decision (2026-12-10, chosen by the user): Option B** — add `LuaDebugger.pas` as a unit of
+  the existing `minilua.lpk` (registered in `minilua.lpk` / `minilua.dpk` / `minilua.pas`), rather
+  than a separate `luadebugger.lpk`. This keeps one package to manage and the debugger travels with
+  miniLua. (The separate-package alternative remains possible later if miniLua core must stay lean.)
+  - The unit is still **transport-agnostic** (injected `ILuaDbgpTransport`), so adding it to the
+    package does not drag sockets into miniLua.
 - **Tyro keeps only host-side glue:** a transport adapter over MiniSockets, the `IsDebug`
   gate, engine freeze/overlay, and the quit path. **No protocol logic in Tyro.**
 
@@ -55,6 +56,16 @@ project that embeds Lua can reuse it.
 miniEdit's listener (`dbgpServers.pas`) is the protocol contract. All messages are
 NULL (`#0`) terminated. Every command from the editor carries `-i <transaction_id>`;
 the engine reply `<response ...>` MUST echo the same `transaction_id`.
+
+**Confirmed wire framing (Subtask 1, read from `dbgpServers.pas` + `mnStreams.ReadUntil`):**
+- Commands (editor -> debuggee) are a SINGLE NULL-terminated text message:
+  `<command> -i <txn>` optionally followed by ` -- <data>` (`TdbgpAction.SendCommand`).
+- Debuggee -> editor messages are read by `TdbgpAction.ReadRespond` as a PAIR of NULL-terminated
+  chunks; the first chunk is a non-empty gate that is discarded, and the SECOND is parsed as XML.
+  So the engine must emit `[<?xml ...?>]#0[root-element]#0` for the `init` packet and for every
+  `<response>`. A single-chunk write would make the editor block on its second read.
+  (This double-read is a miniEdit quirk, not standard DBGp; a real editor using a normal DBGp
+  client library would expect one message. Verified against the loopback harness.)
 
 Editor command flow on connect (`TdbgpConnection.Prepare`):
 1. (engine sends `init` packet first — editor reads it without sending anything)
@@ -234,10 +245,16 @@ the debugger is active:
 
 - [x] **Subtask 0 — this doc.** Correct paths/version, miniLua placement + transport
   abstraction, hook composition, subtask plan.
-- [ ] **Subtask 1 — miniLua: transport-agnostic DBGp core.** New `LuaDebugger.pas` (+ package
+- [x] **Subtask 1 — miniLua: transport-agnostic DBGp core.** New `LuaDebugger.pas` (+ package
   decision). Transport interface, NULL-terminated message I/O, `<init>` packet, command-dispatch
   skeleton, `feature_set/get`, `run/stop/detach`, self-contained URI encode/decode, hand-built
   XML. Verify with an in-memory/loopback harness (no miniEdit yet).
+  - Done 2026-12-10. `LuaDebugger.pas` registered in `minilua.lpk`/`.dpk`/`.pas` (Option B).
+    Loopback harness `miniLua/test/dbgp_loopback.lpr` — 14/14 checks pass. Lua-dependent commands
+    (`stack_get`, `context_get`, `property_*`, `eval`) stubbed for Subtasks 2-3.
+  - **Wire framing confirmed** (see "Roles / wire protocol"): the editor reads a *pair* of
+    NULL-terminated chunks per message and parses the second, so `LuaDebugger` emits
+    `[XML declaration]#0[root-element]#0`. Commands are single NULL-terminated messages.
 - [ ] **Subtask 2 — miniLua: Lua hook integration.** Compose the single dispatcher hook
   (termination + callback-deadline + line breakpoint/step), breakpoint table, step
   into/over/out, `stack_get`. Verify with a standalone script harness.
