@@ -1,8 +1,9 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-2 done.** `miniLua/LuaDebugger.pas` (protocol core) and
-> `miniLua/LuaDebuggerHook.pas` (Lua hook integration) exist and are registered in
-> `minilua.lpk`. Tyro host glue (`TyroDebugger.pas`, transport adapter) is not built yet.
+> **Status: Subtasks 0-3 done.** `miniLua/LuaDebugger.pas` (protocol core),
+> `miniLua/LuaDebuggerHook.pas` (Lua hook integration) and `miniLua/LuaDbgpVars.pas`
+> (variables/eval layer) exist and are registered in `minilua.lpk`. Tyro host glue
+> (`TyroDebugger.pas`, transport adapter) is not built yet.
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -221,6 +222,9 @@ the debugger is active:
 - `D:\lab\pascal\miniLua\LuaDebugger.pas` — **NEW**: the DBGp client (protocol core, Subtask 1).
 - `D:\lab\pascal\miniLua\LuaDebuggerHook.pas` — **NEW**: the Lua-side hook layer (Subtask 2):
   composed dispatcher, breakpoint matching, stepping, stack XML, `ILuaDbgpPauseHandler`.
+- `D:\lab\pascal\miniLua\LuaDbgpVars.pas` — **NEW**: the Lua-dependent variable/eval layer
+  (Subtask 3): `context_get`, `property_get/set`, `property_value`, `eval`, base64, type names,
+  table recursion with depth/children bounds.
 
 **Tyro (host glue):**
 - `D:\lab\pascal\tyro\src\TyroEngines.pas` — `IsDebug` (`:54`), config load (`:2365`), main loop.
@@ -282,8 +286,28 @@ the debugger is active:
     uses `ar.source` (the chunk name), not `ar.short_src` (which is `[string "name"]`).
   - **Hook context** is stored in the Lua registry keyed by the address of `LuaDbgpContextKey`
     (per-state, multi-state safe); no changes to `LuaClasses.pas`.
-- [ ] **Subtask 3 — miniLua: variables + eval.** `context_get`, `property_get/set`,
+- [x] **Subtask 3 — miniLua: variables + eval.** `context_get`, `property_get/set`,
   `property_value` (watches), `eval` via `lua_getlocal/setlocal` (+ the 5.5 upvalue approach).
+  - Done 2026-12-10. New unit `miniLua/LuaDbgpVars.pas`, registered in
+    `minilua.lpk`/`.dpk`/`.pas`. Harness `miniLua/test/dbgp_vars.lpr` — all checks pass
+    (context_get locals, property_get, property_set, property_value, eval).
+  - **Scope:** the Lua-dependent variable/eval layer lives here and is called by the host's
+    pause handler (via `TLuaDbgpHook.CurrentFrame`/`HasFrame`); it is not wired into
+    `TLuaDebugger` yet (that happens in Subtask 4). `LuaDebugger.pas` is untouched.
+  - **`TLuaDbgpHook` exposes `CurrentFrame`/`HasFrame`** so the pause handler can inspect
+    locals/upvalues/globals while stopped.
+  - **Circular-globals recursion:** `context_get` enumerates the global table, which is
+    self-referential (`_G` -> `package` -> `package.loaded` -> main chunk -> `_G` ...). The
+    table recursion is bounded by `MaxDepth`/`MaxChildren` (DBGp `feature_set` knobs) and each
+    `LuaDbgpValueXml` call restores the stack top defensively, so deep/circular globals terminate.
+  - **`lua_tolstring` converts in place (root-caused):** rendering a child whose KEY is a number
+    (e.g. `package.searchers[1]`) turned the numeric key into a string, so the next `lua_next`
+    raised "invalid key to 'next'". `LuaDbgpChildName` now reads numbers with `lua_tonumberx` +
+    `FloatToStr` instead of `lua_tolstring`, leaving the stack slot untouched.
+  - **`luaL_loadstring` compiles a chunk, not an expression:** `property_set`/`eval` wrap the
+    right-hand side in `return (...)` so the expression's value is captured.
+  - **Number typing:** integral values render as `type="int"`, else `float`, decided by
+    `lua_tointegerx` (avoids `Trunc`'s invalid-op on NaN/Inf/`maxinteger`).
 - [ ] **Subtask 4 — Tyro: transport adapter + gating.** Implement `ILuaDbgpTransport` over
   `TmnClientSocket`; add MiniSockets to `tyro.lpi`; wire behind `IsDebug`.
 - [ ] **Subtask 5 — Tyro: engine freeze + overlay + quit + status.** Freeze `TTyroMain` while
