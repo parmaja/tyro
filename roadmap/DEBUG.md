@@ -1,7 +1,8 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: design only — not implemented.** Neither `LuaDebugger.pas` (miniLua) nor
-> `TyroDebugger.pas` (Tyro) exists yet.
+> **Status: Subtasks 0-2 done.** `miniLua/LuaDebugger.pas` (protocol core) and
+> `miniLua/LuaDebuggerHook.pas` (Lua hook integration) exist and are registered in
+> `minilua.lpk`. Tyro host glue (`TyroDebugger.pas`, transport adapter) is not built yet.
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -217,7 +218,9 @@ the debugger is active:
   `TLuaStatus` (`:36`), `SetTerminated` (`:598`), `TLuaHelper.GetStack` (`:1166`) / `GetInfo`
   (`:1171`) / `SetHook` (`:1112`) / `GetHookCount` (`:1127`).
 - `D:\lab\pascal\miniLua\minilua.lpk` — package to extend (or the new `luadebugger.lpk`).
-- `D:\lab\pascal\miniLua\LuaDebugger.pas` — **NEW**: the DBGp client.
+- `D:\lab\pascal\miniLua\LuaDebugger.pas` — **NEW**: the DBGp client (protocol core, Subtask 1).
+- `D:\lab\pascal\miniLua\LuaDebuggerHook.pas` — **NEW**: the Lua-side hook layer (Subtask 2):
+  composed dispatcher, breakpoint matching, stepping, stack XML, `ILuaDbgpPauseHandler`.
 
 **Tyro (host glue):**
 - `D:\lab\pascal\tyro\src\TyroEngines.pas` — `IsDebug` (`:54`), config load (`:2365`), main loop.
@@ -255,9 +258,30 @@ the debugger is active:
   - **Wire framing confirmed** (see "Roles / wire protocol"): the editor reads a *pair* of
     NULL-terminated chunks per message and parses the second, so `LuaDebugger` emits
     `[XML declaration]#0[root-element]#0`. Commands are single NULL-terminated messages.
-- [ ] **Subtask 2 — miniLua: Lua hook integration.** Compose the single dispatcher hook
+- [x] **Subtask 2 — miniLua: Lua hook integration.** Compose the single dispatcher hook
   (termination + callback-deadline + line breakpoint/step), breakpoint table, step
   into/over/out, `stack_get`. Verify with a standalone script harness.
+  - Done 2026-12-10. New unit `miniLua/LuaDebuggerHook.pas`, registered in
+    `minilua.lpk`/`.dpk`/`.pas`. Harness `miniLua/test/dbgp_hook.lpr` — all checks pass
+    (breakpoint stop, free run, step into/over/out, `BuildStackXml`, hook restore).
+  - **Scope:** the Lua-dependent layer (dispatcher hook, breakpoint matching, stepping,
+    stack XML) lives here; wire/transport integration (backend injection + serve loop over a
+    socket) is deferred to Subtask 4. `LuaDebugger.pas` is untouched.
+  - **Mask deviation:** stepping needs call-depth tracking, so the dispatcher masks
+    `LUA_MASKCALL OR LUA_MASKRET OR LUA_MASKLINE OR LUA_MASKCOUNT` — a deliberate refinement
+    of the `LUA_MASKLINE OR LUA_MASKCOUNT` suggested above. `ar.what='C'` frames are skipped
+    (no Lua line to break on; step_over steps across native calls).
+  - **Pause callback is an interface** (`ILuaDbgpPauseHandler`), not a procedural type: FPC
+    3.3.1 `{$mode objfpc}` rejects direct procedural assignment on this toolchain, and an
+    interface is the one callback form portable to both FPC and Delphi. The hook blocks inside
+    the callback loop, driven by a pre-programmed verdict queue in tests (no transport yet).
+  - **Pluto hook quirk (root-caused):** the hook's `lua_Debug` only carries `event` +
+    `currentline`; `what`/`source`/`short_src`/`name` are nil. They must be resolved with
+    `lua_getinfo(L, 'lSfln', ar)` after copying `ar.i_ci` from the frame. The leading
+    level-digit form (`"0l..."`) is NOT supported by Pluto and crashes. Breakpoint matching
+    uses `ar.source` (the chunk name), not `ar.short_src` (which is `[string "name"]`).
+  - **Hook context** is stored in the Lua registry keyed by the address of `LuaDbgpContextKey`
+    (per-state, multi-state safe); no changes to `LuaClasses.pas`.
 - [ ] **Subtask 3 — miniLua: variables + eval.** `context_get`, `property_get/set`,
   `property_value` (watches), `eval` via `lua_getlocal/setlocal` (+ the 5.5 upvalue approach).
 - [ ] **Subtask 4 — Tyro: transport adapter + gating.** Implement `ILuaDbgpTransport` over
