@@ -1,0 +1,173 @@
+--======================================================================
+--  Cars -- a top-down time-trial racer for Tyro
+--======================================================================
+--  Race the clock on a randomly generated closed circuit: curvy spline
+--  corners, rises and dips, and a river crossed by a ramp leap. The
+--  camera looks straight down; the car sits fixed at a screen anchor,
+--  always pointing at the top of the screen, while the WORLD rotates
+--  and streams past underneath. See roadmap.md for the full plan --
+--  this file is Phase 1: splash -> menu -> stub driving on a placeholder
+--  road. Real track/physics/river land in Phases 2-6.
+--
+--  Controls:  X / UP        accelerate (hold)
+--             C / DOWN      brake, reverse at a standstill (hold)
+--             LEFT / RIGHT  steer
+--             SPACE/ENTER   start
+--             P             pause / resume
+--             ESC           back to menu
+--  Run:  bin\tyro.exe games\cars\cars.tyro [autostart] [--screenshot:N]
+--======================================================================
+
+local C = require("cars_const")
+
+window.show(C.W, C.H)
+window.fps = C.FPS
+world.title = "Cars - Time Trial"
+world.backcolor = "green"
+
+-- ---- state ------------------------------------------------------------
+local state = "boot"             -- boot -> menu -> play (+ paused flag)
+local paused = false
+local boot = C.BOOT_TIME
+local autostart = false
+for i = 1, #args do
+  if args[i] == "autostart" then autostart = true end
+end
+
+local car = nil                  -- the 3D player car (models object)
+local car_sized = false
+local stub_u = 0                 -- Phase 1 throwaway lateral offset (px)
+local stub_v = 0                 -- Phase 1 throwaway speed (px/s)
+local stub_dist = 0              -- Phase 1 throwaway scroll distance
+
+-- ---- helpers ----------------------------------------------------------
+local function center_text(s, y, col)
+  screen.color = col
+  screen.text((C.W - textwidth(s)) / 2, y, s)
+end
+
+-- ---- boot -------------------------------------------------------------
+-- init() runs on the main thread with the world switched off, so this
+-- is where the splash card belongs (docs/timing.md). Building the car
+-- happens later, in update(), once the loop is pumping (roadmap §2.3).
+function init()
+  screen.clear("black")
+  center_text("CARS", 240, colors.white)
+  center_text("TIME TRIAL", 268, colors.yellow)
+  center_text("LOADING...", 420, colors.gray)
+  center_text('car model: "Low Poly Small car" by scailman, CC-BY-4.0', 600, colors.gray)
+  boot = C.BOOT_TIME
+end
+
+local function boot_world()
+  car = models.new("player_car")
+  car:load(C.CAR_FILE)
+  car.roll = C.CAR_ROLL          -- 180: top of the car faces the eye (§2.2 probe)
+  car.angle = 0                  -- nose up-screen, forever (world rotates)
+  car:move(C.ANCHOR_X, C.ANCHOR_Y, C.CAR_Z)
+  car:show()
+  world.enable = true
+  state = autostart and "play" or "menu"
+end
+
+-- Size the car from its bounding box the first frame the mesh is ready.
+local function size_car_once()
+  if car_sized or not (car and car.loaded) then return end
+  local size = math.max(car.width, car.height, car.depth)
+  if size > 0 then car.scale = C.CAR_PX / size end
+  car_sized = true
+  print("CAR bbox w=" .. tostring(car.width) .. " h=" .. tostring(car.height)
+    .. " d=" .. tostring(car.depth) .. " scale=" .. tostring(car.scale))
+end
+
+-- ---- update -----------------------------------------------------------
+function update(dt)
+  if state == "boot" then
+    boot = boot - dt
+    if boot <= 0 then boot_world() end
+    return
+  end
+
+  size_car_once()
+
+  if keyboard.pressed("p") then paused = not paused end
+  if paused then return end
+
+  if state == "menu" then
+    if input.start_pressed() then state = "play" end
+    return
+  end
+
+  -- play: Phase 1 stub driving (real physics is Phase 4, roadmap §5)
+  if keyboard.pressed("escape") then
+    state = "menu"
+    stub_v = 0
+    return
+  end
+
+  local steer = 0
+  if keyboard.down("left") then steer = steer - 1 end
+  if keyboard.down("right") then steer = steer + 1 end
+  stub_u = clamp(stub_u + steer * C.STUB_STEER * dt, -C.STUB_U_MAX, C.STUB_U_MAX)
+
+  if keyboard.down("x") or keyboard.down("up") then
+    stub_v = math.min(C.STUB_TOP, stub_v + C.STUB_ACCEL * dt)
+  elseif keyboard.down("c") or keyboard.down("down") then
+    stub_v = math.max(0, stub_v - C.STUB_BRAKE * dt)
+  end
+  stub_dist = stub_dist + stub_v * dt
+
+  -- Fixed vertical anchor; only a gentle lateral drift mirrors stub_u.
+  car:move(C.ANCHOR_X + stub_u * 0.35, C.ANCHOR_Y, C.CAR_Z)
+  car.roll = C.CAR_ROLL + steer * 14        -- lean into the steer
+end
+
+-- ---- draw -------------------------------------------------------------
+function draw()
+  if state == "boot" then
+    -- the init() splash card stays on the screen glass until boot ends
+    center_text("CARS", 240, colors.white)
+    center_text("TIME TRIAL", 268, colors.yellow)
+    center_text("LOADING...", 420, colors.gray)
+    return
+  end
+
+  -- world canvas: flat grass + placeholder stub road (Phase 3 draws the
+  -- real rotating ribbon; this strip only proves the loop runs)
+  canvas.color = colors.green
+  canvas.rectangle(0, 0, C.W, C.H, true)
+  local rx = C.ANCHOR_X - C.STUB_ROAD_W / 2
+  canvas.color = colors.gray
+  canvas.rectangle(rx, 0, C.STUB_ROAD_W, C.H, true)
+  canvas.color = colors.white
+  canvas.rectangle(rx, 0, 3, C.H, true)
+  canvas.rectangle(rx + C.STUB_ROAD_W - 3, 0, 3, C.H, true)
+  canvas.color = colors.yellow
+  local off = stub_dist % 80
+  for y = -80 + off, C.H, 80 do
+    canvas.rectangle(C.ANCHOR_X - 3, y, 6, 36, true)
+  end
+
+  -- screen layer HUD (never rotates/shakes): hints + stub readouts
+  screen.clear()
+  if state == "menu" then
+    center_text("CARS - TIME TRIAL", 60, colors.white)
+    center_text("press SPACE / ENTER to race", 90, colors.yellow)
+    center_text("X gas  C brake  arrows steer", 120, colors.white)
+    center_text("P pause  ESC menu", 142, colors.gray)
+  else
+    center_text("stub speed: " .. math.floor(stub_v), 16, colors.white)
+    center_text("X gas  C brake  arrows steer", 36, colors.white)
+    center_text("P pause  ESC menu", 56, colors.gray)
+    if car and car.loaded then
+      screen.color = colors.black
+      screen.rectangle(4, C.H - 22, 252, 18, true)
+      screen.color = colors.white
+      screen.text(8, C.H - 18, string.format("bbox %.2f x %.2f x %.2f",
+        car.width, car.height, car.depth))
+    end
+    if paused then
+      center_text("PAUSED", 300, colors.yellow)
+    end
+  end
+end

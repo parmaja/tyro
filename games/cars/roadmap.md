@@ -482,29 +482,32 @@ Register the game for export when it runs (Phase 1):
 - [x] `temp/probe_car.tyro`: 4-variant screenshot proves
       `roll=180, angle=0` = top of car, nose up; `loaded=true` from
       `games/cars/sprites/car.gltf` with `--workpath=.`.
-- [ ] (5 min, fold into Phase 1) Record the actual bounding-box numbers
-      (`car.width/height/depth`) on the probe screenshot text so the
-      target scale is a measured value, not a guess.
+- [x] Bounding-box numbers recorded in Phase 1 (folded in as planned):
+      `car.width/height/depth = 5.14 / 5.15 / 9.39` — the long axis
+      (9.39) is the car's length, so `CAR_PX = 68` gives scale ≈ 7.24.
 - **Accept:** ✅ screenshot shows a blue car from above, nose up, casting
   its shadow. (Re-run: probe command in §2.2.)
 
 ### Phase 1 — Skeleton + splash + the car on screen (1 session)
 
-- [ ] `cars.tyro`: `window.show(480, 640)`, `window.fps = 60`,
+- [x] `cars.tyro`: `window.show(480, 640)`, `window.fps = 60`,
       `cars_const.tyro` with the first tuning block.
-- [ ] `init()` splash on the `screen` layer (title, "CARS — TIME TRIAL",
+- [x] `init()` splash on the `screen` layer (title, "CARS — TIME TRIAL",
       car credit line, *loading…*) held ~0.8 s with `world.enable`
       flipped on after boot, `jet2026` boot-timer pattern.
-- [ ] Load `sprites/car.gltf` into the player model in the boot step
+- [x] Load `sprites/car.gltf` into the player model in the boot step
       (never top level), `roll = 180`, scale from bbox to target length,
       parked at the anchor. Stub states: menu → play (nothing to drive
       yet — car sits on plain grass-green canvas).
-- [ ] Register `games/cars/*.*` + `games/cars/sprites/*.*` in
+- [x] Register `games/cars/*.*` + `games/cars/sprites/*.*` in
       `games/games.conf`.
 - **Accept:** `bin\tyro.exe games\cars\cars.tyro` shows splash → menu →
   car nose-up at the lower anchor, casting a shadow; arrows/`X`/`C`
   stubs move it a few px (throwaway) or do nothing yet — but no errors,
   and a screenshot run (`--exit:5 --screenshot:4`) works from repo root.
+  ✅ **Done:** menu + `autostart` play screenshots verified (car at the
+  anchor, nose-up, shadow, bbox plate `5.14 x 5.15 x 9.39`); stub
+  drive (`X`/`C`/arrows, `P` pause, `Esc` menu) in place.
 
 ### Phase 2 — Track generation module + headless probe (1 session)
 

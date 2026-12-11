@@ -1,0 +1,33 @@
+-- cars_const.tyro -- every tuning number for Cars, in one place.
+-- Pure data (no engine calls): safe to require at top level and from
+-- headless probes in temp/. Constants grow phase by phase (roadmap.md §5);
+-- Phase 1 only carries the skeleton block.
+
+local C = {}
+
+-- Window / screen layout (portrait, jet2026 precedent -- roadmap §9.1)
+C.W = 480
+C.H = 640
+C.FPS = 60
+C.ANCHOR_X = C.W / 2
+C.ANCHOR_Y = C.H * 0.76          -- car anchor: fixed vertically (roadmap §3.2)
+
+-- Splash / boot
+C.BOOT_TIME = 0.8                -- seconds the loading card stays up
+
+-- Player car model (sprites/car.gltf, roll=180/angle=0 verified in roadmap §2.2)
+C.CAR_FILE = "sprites/car.gltf"
+C.CAR_PX = 68                    -- target length in screen px (bbox-derived)
+C.CAR_ROLL = 180                 -- base roll: shows the TOP of the car, nose up
+C.CAR_Z = 0
+
+-- Throwaway Phase 1 stub driving (replaced by cars_car physics in Phase 4).
+-- Kept here so Phase 4 can diff behaviour, not behaviour-preserving numbers.
+C.STUB_ACCEL = 260               -- px/s^2 gained per second of gas
+C.STUB_BRAKE = 340               -- px/s^2 shed per second of brake
+C.STUB_TOP = 320                 -- px/s stub top speed (dashes scroll only)
+C.STUB_STEER = 150               -- px/s lateral nudge across the stub road
+C.STUB_ROAD_W = 230              -- stub road width (real ROAD_W lands Phase 3)
+C.STUB_U_MAX = 88                -- stub lateral clamp
+
+return C
