@@ -250,11 +250,17 @@ split big tasks into subtasks).
       `ReportScriptError` (`@tyro_script:7: ...`) through `ShowEditor` and
       checks the buffer loads, `ErrorLine` stays 7 and the caret parks on line
       7 col 0. `TyroEditor` gains read-only `CaretLine`/`CaretCol` for it.
-- [ ] Sandbox caveats: no `--safe` classroom switch, network unrestricted
-      (`http_get`/`http_post`/`radio` with no allow-list,
-      `TyroEngines.pas:2646-2730`), scripts can overwrite `main.tyro` and
-      `save.json`, containment is lexical only so a junction/symlink can escape
-      (`TyroClasses.pas:1805-1830`).
+- [x] `--safe` classroom switch (2026-12-12): `Engine.SafeMode` (set by the
+      `--safe` switch or a `safe=true` config line, only-on) gates the network.
+      `NetAllowed` matches a URL host exactly or as a subdomain of an entry in
+      `[safe] allow=host1,host2`; an empty allow-list blocks all network. Enforced
+      in `HttpGet`/`HttpPost` and in `TRadioPlayer.Play` (radio keeps its own
+      copy of the policy to avoid a circular unit dependency). `AddSafeAllow` is a
+      public hook for tests/tools. Verified headless with `temp/safe_mode_test.lpr`
+      (11 checks: policy matching, an allowed fetch against a local server, a
+      blocked fetch, and radio gating). Remaining caveats, not covered by --safe:
+      scripts can still overwrite `main.tyro` and `save.json`, and path containment
+      is lexical only so a junction/symlink can escape (`TyroClasses.pas`).
 - [x] Console `save <name>` (2026-12-11): the write is wrapped in try/except;
       a read-only folder now prints `Could not save <name>: <reason>` and resets
       `ScriptFile` instead of throwing to the top-level handler — the same

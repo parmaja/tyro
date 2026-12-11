@@ -71,6 +71,12 @@ type
     FMaxAttempts: Integer; //reconnect attempts before giving up
     FReconnectDelay: Integer; //milliseconds between reconnect attempts
     FWaitingData: Boolean; //after a reconnect, wait for fresh data before ending
+    //* Safe mode (P1-5, --safe): when FSafeMode is on, Play only accepts a URL
+    //* whose host is in FAllowHosts (exact, or a subdomain of an entry).
+    FSafeMode: Boolean;
+    FAllowHosts: TStringList;
+    function URLHost(const AUrl: string): string;
+    function URLAllowed(const AUrl: string): Boolean;
     procedure LoadFromSnapshot(AFirst: Boolean);
     function GuessFileType: string;
     procedure DoError(const AMessage: string);
@@ -116,6 +122,10 @@ type
     property MaxAttempts: Integer read FMaxAttempts write FMaxAttempts;
     //milliseconds to wait between connect attempts, default 1000
     property ReconnectDelay: Integer read FReconnectDelay write FReconnectDelay;
+    //* Safe mode (P1-5): block streams whose host is not in AllowHosts.
+    property SafeMode: Boolean read FSafeMode write FSafeMode;
+    //* The hosts SafeMode allows; the engine assigns its allow-list into it.
+    property AllowHosts: TStringList read FAllowHosts;
   end;
 
 var
@@ -142,6 +152,7 @@ begin
   FReconnectDelay := 1000;
   FWaitingData := False;
   FClient := TmnIceCastClient.Create;
+  FAllowHosts := TStringList.Create;
   RayUpdates.Add(Self);
 end;
 
@@ -150,6 +161,7 @@ begin
   Stop;
   RayUpdates.Remove(Self);
   FreeAndNil(FClient);
+  FreeAndNil(FAllowHosts);
   inherited Destroy;
 end;
 
@@ -169,8 +181,71 @@ begin
   Result := '.mp3';
 end;
 
+{* Lower-case host of a URL, same rule as the engine's: scheme, userinfo, path,
+  query, fragment and port stripped. Kept local so TyroRadio does not depend on
+  TyroEngines (which uses this unit). }
+function TRadioPlayer.URLHost(const AUrl: string): string;
+var
+  S: string;
+  I: Integer;
+begin
+  Result := '';
+  S := AUrl;
+  I := Pos('://', S);
+  if I > 0 then
+    Delete(S, 1, I + 2);
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] in ['/', '?', '#'] then
+    begin
+      SetLength(S, I - 1);
+      Break;
+    end;
+    Inc(I);
+  end;
+  I := Pos('@', S);
+  if I > 0 then
+    Delete(S, 1, I);
+  I := Pos(':', S);
+  if I > 0 then
+    SetLength(S, I - 1);
+  Result := LowerCase(S);
+end;
+
+function TRadioPlayer.URLAllowed(const AUrl: string): Boolean;
+var
+  Host, Entry: string;
+  I: Integer;
+begin
+  Host := URLHost(AUrl);
+  if Host = '' then
+    Exit(False);
+  Result := False;
+  for I := 0 to FAllowHosts.Count - 1 do
+  begin
+    Entry := LowerCase(Trim(FAllowHosts[I]));
+    if Entry = '' then
+      Continue;
+    if (Host = Entry) or
+       (Length(Host) > Length(Entry)) and
+       (Copy(Host, Length(Host) - Length(Entry), Length(Entry) + 1) = '.' + Entry) then
+      Exit(True);
+  end;
+end;
+
 procedure TRadioPlayer.Play(const AURL: string);
 begin
+  //Safe mode: refuse a stream whose host is not on the allow-list, before any
+  //socket opens. The state fields are set directly; no client is open yet.
+  if FSafeMode and not URLAllowed(AURL) then
+  begin
+    FURL := AURL;
+    FError := 'host not allowed in safe mode: ' + URLHost(AURL);
+    FState := rpError;
+    FUserPlaying := False;
+    Exit;
+  end;
   Stop;
   FState := rpBuffering;
   FUserPlaying := True;

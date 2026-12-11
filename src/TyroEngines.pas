@@ -318,6 +318,9 @@ type
     procedure AutosaveTick;
     procedure RecoverAutosave;
     procedure ClearAutosave;
+    //* Safe mode (P1-5): load the [safe] allow-list and push the policy into
+    //* the radio player. Called once per run, after LoadConfig.
+    procedure ApplySafeMode;
     procedure LoadScriptThread;
     procedure RunScriptThread;
     procedure StopScriptRun;
@@ -406,6 +409,11 @@ type
     //* every interval.
     FAutoSaveTimer: Double;
     FAutoSaveLast: string;
+    //* Safe mode (P1-5, --safe): a classroom switch that tightens the sandbox.
+    //* FSafeAllow lists the hosts http_get/http_post/radio may reach; empty
+    //* blocks all network while SafeMode is on.
+    FSafeMode: Boolean;
+    FSafeAllow: TStringList;
     //Cached width of the '999 FPS' label (moShowFPS), measured once.
     FFpsLabelWidth: Integer;
     //* Set once the engine has shown the window by itself after a headless
@@ -715,9 +723,19 @@ type
     //* while the render loop keeps drawing. Backs the Lua global
     //* http_post(url, body [, content_type]).
     function HttpPost(const AUrl, AData, AContentType: string; out ABody: string; out AError: string): Boolean;
+    //* True when AUrl's host may be reached while SafeMode is on: the host must
+    //* be in FSafeAllow (exact, or a subdomain of an entry). With SafeMode off
+    //* every host is allowed. Backs the --safe classroom switch.
+    function NetAllowed(const AUrl: string): Boolean;
+    //* Add a host to the safe-mode allow-list. The config [safe] allow= line is
+    //* the normal source; this lets tools and tests configure it directly.
+    procedure AddSafeAllow(const AHost: string);
 
     property CanvasLock: TmnCriticalSection read FCanvasLock;
     property Options: TTyroEngineOptions read FOptions write FOptions;
+    //* --safe: tighten the sandbox (network allow-list). Set by TyroApp from
+    //* the command line, or by a safe=true line in the config.
+    property SafeMode: Boolean read FSafeMode write FSafeMode;
     property FPS: Integer read FFPS write SetFPS;
     property Queue: TQueueObjects read FQueue;
     //* True when the last run-and-exit script finished with a Lua error. Reset
@@ -863,6 +881,9 @@ begin
   PrepareWindow(cDefaultWindowWidth, cDefaultWindowHeight);
 
   LoadConfig;
+  //Safe mode policy: load the allow-list and hand it to the radio player before
+  //any script can reach the network.
+  ApplySafeMode;
   //ShowWindow(ScreenWidth, ScreenHeight); //with option to show window /w
   Running := True;
   Load;
@@ -2440,6 +2461,10 @@ begin
       Config.ReadBool('debug', True)
     else
       IsDebug := Config.ReadBool('debug', IsDebug);
+    //The --safe switch sets FSafeMode before Run; a safe=true line in the
+    //config turns it on too (only on, never off), same rule as debug.
+    if Config.ReadBool('safe', False) then
+      FSafeMode := True;
     //A packaged game can carry its own window title in fuse.conf.
     World.Title := Config.ReadString('title', World.Title);
     aColor := Config.ReadString('backcolor', '');
@@ -2471,6 +2496,8 @@ begin
   FOptions := [];
   FAutoSaveTimer := 0;
   FAutoSaveLast := '';
+  FSafeMode := False;
+  FSafeAllow := TStringList.Create;
   FCanvasLock := TmnCriticalSection.Create;
   World := TTyroWorld.Create(ScreenWidth, ScreenHeight);
   World.Name := 'World';
@@ -2621,6 +2648,7 @@ begin
   if RayLib.IsWindowReady then
     RayLib.CloseWindow;
   FreeAndNil(FCanvasLock);
+  FreeAndNil(FSafeAllow);
   FreeAndNil(World);
 end;
 
@@ -3476,10 +3504,125 @@ begin
   end;
 end;
 
+{* Lower-case host of a URL: scheme, userinfo, path, query, fragment and port
+  stripped, so "HTTP://User:Pass@Api.Example.COM:8080/x" yields "api.example.com".
+  Returns '' when there is no host. }
+function URLHost(const AUrl: string): string;
+var
+  S: string;
+  I: Integer;
+begin
+  Result := '';
+  S := AUrl;
+  I := Pos('://', S);
+  if I > 0 then
+    Delete(S, 1, I + 2);
+  //cut the authority off at the first path/query/fragment delimiter
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] in ['/', '?', '#'] then
+    begin
+      SetLength(S, I - 1);
+      Break;
+    end;
+    Inc(I);
+  end;
+  //drop userinfo
+  I := Pos('@', S);
+  if I > 0 then
+    Delete(S, 1, I);
+  //drop the port
+  I := Pos(':', S);
+  if I > 0 then
+    SetLength(S, I - 1);
+  Result := LowerCase(S);
+end;
+
+function TTyroEngine.NetAllowed(const AUrl: string): Boolean;
+var
+  Host, Entry: string;
+  I: Integer;
+begin
+  //Safe mode off: everything is allowed.
+  if not FSafeMode then
+    Exit(True);
+  Host := URLHost(AUrl);
+  if Host = '' then
+    Exit(False);
+  Result := False;
+  for I := 0 to FSafeAllow.Count - 1 do
+  begin
+    Entry := LowerCase(Trim(FSafeAllow[I]));
+    if Entry = '' then
+      Continue;
+    //* exact host, or a subdomain of an allow-listed entry
+    if (Host = Entry) or
+       (Length(Host) > Length(Entry)) and
+       (Copy(Host, Length(Host) - Length(Entry), Length(Entry) + 1) = '.' + Entry) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+procedure TTyroEngine.AddSafeAllow(const AHost: string);
+begin
+  if Trim(AHost) <> '' then
+    FSafeAllow.Add(Trim(AHost));
+  //keep the radio player's copy in sync
+  if RadioPlayer <> nil then
+    RadioPlayer.AllowHosts.Assign(FSafeAllow);
+end;
+
+{* Load the safe-mode allow-list from the config ([safe] allow=a,b,c) and push
+  the policy into the radio player. Called once per run, after LoadConfig. }
+procedure TTyroEngine.ApplySafeMode;
+var
+  S, Part: string;
+  P: Integer;
+begin
+  FSafeAllow.Clear;
+  if FSafeMode then
+  begin
+    S := Res.Config.Sections['safe'].ReadString('allow', '');
+    //* accept commas or semicolons as separators
+    S := StringReplace(S, ';', ',', [rfReplaceAll]);
+    while S <> '' do
+    begin
+      P := Pos(',', S);
+      if P = 0 then
+      begin
+        Part := S;
+        S := '';
+      end
+      else
+      begin
+        Part := Copy(S, 1, P - 1);
+        Delete(S, 1, P);
+      end;
+      if Trim(Part) <> '' then
+        FSafeAllow.Add(Trim(Part));
+    end;
+  end;
+  if RadioPlayer <> nil then
+  begin
+    RadioPlayer.SafeMode := FSafeMode;
+    RadioPlayer.AllowHosts.Assign(FSafeAllow);
+  end;
+end;
+
 function TTyroEngine.HttpGet(const AUrl: string; out ABody: string; out AError: string): Boolean;
 var
   Client: TmnHttpClient;
 begin
+  //Safe mode: the host must be on the allow-list before any socket opens.
+  if not NetAllowed(AUrl) then
+  begin
+    AError := 'host not allowed in safe mode: ' + URLHost(AUrl);
+    Exit;
+  end;
   //One client per call: TmnHttpClient owns a socket, so sharing one instance
   //between the script thread and the main thread would need locking. A fresh
   //instance keeps this call thread-safe and lets the caller block freely.
@@ -3517,6 +3660,12 @@ var
   Data, Resp: TBytes;
   m: TMemoryStream;
 begin
+  //Safe mode: the host must be on the allow-list before any socket opens.
+  if not NetAllowed(AUrl) then
+  begin
+    AError := 'host not allowed in safe mode: ' + URLHost(AUrl);
+    Exit;
+  end;
   //One client per call, same as HttpGet: TmnHttpClient owns a socket, so a
   //shared instance would need locking between the script and main threads.
   Result := False;

@@ -207,6 +207,7 @@ begin
   WriteLn('--console -c           Show command prompt');
   WriteLn('--terminal -t          Show terminal');
   WriteLn('--debug -d             Run in debug mode');
+  WriteLn('--safe                 Classroom sandbox: only [safe] allow= hosts reach the network');
   WriteLn('--exit[:N]             Exit after N seconds, or when the script ends');
   WriteLn('--screenshot:N         Save a screenshot after N seconds');
   WriteLn('--modulepath=<dir>     Extra folder require() may load modules from');
@@ -526,6 +527,12 @@ begin
       MainOptions := MainOptions + [moMainWindow];
     end;
   end;
+
+  //--safe: classroom switch. Tightens the sandbox: http_get/http_post/radio may
+  //only reach the hosts listed under [safe] allow= in the config (empty blocks
+  //all network). The engine also honours a safe=true config line.
+  if Arguments.ReadSwitch('-safe') then
+    Engine.SafeMode := True;
 end;
 
 destructor TTyroApplication.Destroy;

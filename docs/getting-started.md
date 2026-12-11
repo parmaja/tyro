@@ -70,6 +70,7 @@ Without a script argument Tyro starts an interactive console session.
 | `--help`, `-h` | Show the help page and exit |
 | `--console`, `-c` | Force a command prompt / console output |
 | `--debug`, `-d` | Enable debug logging |
+| `--safe` | Classroom sandbox: `http_get`/`http_post`/`radio` may only reach the hosts listed under `[safe] allow=` in the config (an empty list blocks all network) |
 | `--exit[:N]` | Exit after *N* seconds, or — with a bare `--exit` (no `:N`) — as soon as the script finishes |
 | `--screenshot:N` | Save `screenshot.png` *N* seconds into the run; opens a window so the screen can be captured |
 | `--workpath=<path>` | Workspace directory (defaults to the executable location) |
