@@ -242,16 +242,22 @@ split big tasks into subtasks).
       which writes the recovered text back so run/editor/disk agree). A
       successful save drops the mirror (`ClearAutosave`). Verified headless:
       newer mirror recovers, older mirror does not.
-- [ ] No step debugger: `docs/DEBUG.md` is a full DBGp design, but
-      `src/TyroDebugger.pas` does not exist. Error jump (`GotoLine`) has no test.
+- [x] Step debugger (2026-12-11): `src/tyrolib/TyroDebugger.pas` now exists —
+      a DBGp host session (`TTyrDbgpSession`) serving `breakpoint_set/remove`,
+      `step_into/over/out`, `run/stop` over the miniLua client, driven by
+      `-debug` and wired to miniEdit (roadmap/DEBUG.md Subtasks 6a-7).
+- [ ] Error jump (`GotoLine`) has no test.
 - [ ] Sandbox caveats: no `--safe` classroom switch, network unrestricted
       (`http_get`/`http_post`/`radio` with no allow-list,
       `TyroEngines.pas:2646-2730`), scripts can overwrite `main.tyro` and
       `save.json`, containment is lexical only so a junction/symlink can escape
       (`TyroClasses.pas:1805-1830`).
-- [ ] Console `save <name>` has no try/except (`TyroEngines.pas:3524`); a
-      read-only folder throws to the top-level handler. Editor Ctrl+S already
-      shows a friendly toast (`:2749-2758`) — copy that pattern.
+- [x] Console `save <name>` (2026-12-11): the write is wrapped in try/except;
+      a read-only folder now prints `Could not save <name>: <reason>` and resets
+      `ScriptFile` instead of throwing to the top-level handler — the same
+      friendly pattern the editor's Ctrl+S uses. Verified headless with
+      `temp/save_cmd_test.lpr` (happy path writes the file and sets
+      `ScriptFile`; an unwritable target is caught and resets it).
 
 ---
 

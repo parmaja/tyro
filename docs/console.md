@@ -13,6 +13,7 @@ The following commands are built in:
 | `clear`, `cls` | Clear the console output |
 | `help`, `?` | Show available commands |
 | `load <script>` | Load a script from the current directory (F4 to pick one) |
+| `save <name> [yes]` | Write the current script source to `<name>.tyro`; append `yes` to overwrite an existing file |
 | `run` | Run the loaded script (like `F5`; reruns it when it is already running) |
 | `stop` | Stop the running script |
 | `state` | Show which script is loaded and whether it is running |

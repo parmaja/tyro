@@ -4521,7 +4521,18 @@ begin
   else
   begin
     ScriptFile := aFileName;
-    SaveFileUTF8String(aFileName, ScriptSource);
+    try
+      SaveFileUTF8String(aFileName, ScriptSource);
+    except
+      on E: Exception do
+      begin
+        //A read-only folder must not throw to the top-level handler: report it
+        //like the editor's Ctrl+S does and leave the loaded script alone.
+        ScriptFile := '';
+        Console.Writeln('Could not save ' + aFile + ': ' + E.Message);
+        Exit;
+      end;
+    end;
     Console.Writeln('File saved to ' + aFile);
     //The file now holds the work: drop the crash mirror for it.
     ClearAutosave;
