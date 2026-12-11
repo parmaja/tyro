@@ -345,7 +345,19 @@ the debugger is active:
   - Verified end-to-end with a test listener (`temp/dbgp_listener.lpr`, `temp/dbgp_test.lua`):
     connect, attach, `breakpoint_set`+`run`, `stop`, `stack_get`, `context_get`,
     `property_get/set/value`, `eval`, `detach` all served; `tyro -debug --exit` exits 0.
-- [ ] **Subtask 5 — Tyro: engine freeze + overlay + quit + status.** Freeze `TTyroMain` while
+- [x] **Subtask 5 — Tyro: engine freeze + overlay + quit + status.** Freeze `TTyroMain` while
   stopped, draw a paused overlay, keep quit working, send `status="stopping"` on script end.
+  - `TTyrDbgpSession.DebuggerStopped` is an interlocked flag set on `Pause` entry and cleared on
+    the resume verdict (or transport close); it stays True across all the requests served at one
+    stop. Exposed through virtual `TTyroScript.DebuggerStopped` (overridden by `TLuaScript`).
+  - `TTyroEngine.GetDebuggerStopped` polls the script each frame. `Update` folds it into the
+    existing `ScriptPaused` early exit (audio/controls still run); the engine-driven callbacks
+    and the whole scene draw (including `Screen.PostDraw`) are skipped while stopped; the main
+    loop `Sleep(15)`s instead of spinning. `WindowShouldClose()` is checked before every gate, so
+    closing the window still quits. `DrawDebuggerPausedOverlay` paints a dim + "DEBUGGER PAUSED"
+    notice as the last layer.
+  - `TTyrDbgpSession.NotifyFinished` sends an unsolicited `<response status="stopping">` when the
+    script ends without a stop/detach (a stop/detach already sent it, guarded by `FStoppingSent`),
+    so miniEdit disconnects. Verified: `tyro -debug --exit` exits 0 with a full listener session.
 - [ ] **Subtask 6 — Verify end-to-end with miniEdit.** Breakpoint/step/continue/watches/eval in a
   real Lua script; also check against the `DebugServer` stub. Test files live in `temp/`.

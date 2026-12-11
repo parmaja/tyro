@@ -490,6 +490,9 @@ type
     //* A red strip at the top of the window while the last script failure is
     //* unfixed. Drawn last so no game layer can hide it; cleared on rerun.
     procedure DrawErrorBanner;
+    //* Full-window dim + "DEBUGGER PAUSED" notice while a DBGp script is
+    //* stopped. Drawn last so no game layer can hide it.
+    procedure DrawDebuggerPausedOverlay;
 
     procedure LoadConfig;
     procedure Stop; //and wait
@@ -541,6 +544,10 @@ type
     function GetScriptPaused: Boolean;
     //* True while a Lua pause() has frozen the scene (see BeginScriptPause).
     property ScriptPaused: Boolean read GetScriptPaused;
+    //* True while the DBGp debugger has the running script stopped in its hook.
+    function GetDebuggerStopped: Boolean;
+    //* The main loop polls this to freeze the scene and show the paused overlay.
+    property DebuggerStopped: Boolean read GetDebuggerStopped;
 
     //The arcade button pairs moved to Engine.Input (TTyroInput); only the
     //non-input game.* helpers stay here so the Lua table remains a thin
@@ -832,6 +839,7 @@ end;
 procedure TTyroEngine.Run(AOptions: TTyroEngineOptions);
 var
   aSpriteStart: Boolean;
+  DebuggerStopped: Boolean;
 begin
   PrepareWindow(cDefaultWindowWidth, cDefaultWindowHeight);
 
@@ -877,6 +885,10 @@ begin
     end
     else
     begin
+      { The hook blocks the script thread at a debugger stop. Publish that to
+        this frame once so every freeze gate below sees the same value. }
+      DebuggerStopped := (FScriptThread <> nil) and (FScriptThread.Script <> nil) and
+        FScriptThread.Script.DebuggerStopped;
       //The touch frame is stepped before anything reads it, so the script's
       //update(), the on("touch") bindings and a polling script thread all see
       //the same set of fingers and the same press/release edge this frame.
@@ -894,7 +906,7 @@ begin
         if FScriptThread.Script.Stopped then
           //exit() (or Stop) ended the run: release the worker and its state.
           FPendingDispose := True
-        else if not ScriptPaused then
+        else if (not ScriptPaused) and (not DebuggerStopped) then
         begin
           //game.paused freezes the scene (timers, tweens, physics) but draw()
           //still runs so the script can paint its own PAUSED overlay.
@@ -942,6 +954,10 @@ begin
           World.Clear;
 
         try
+          {Debugger stop: present a frozen frame but do not advance or redraw
+            the game scene - the overlay below explains the pause. }
+          if not DebuggerStopped then
+          begin
           //world.enable = false: the scene keeps running - the queue drains
           //above, so loads of sprites, textures and models still land - but
           //nothing of the world is presented: the board, sprites, models,
@@ -1045,6 +1061,7 @@ begin
           //The screen canvas is the one layer that survives world.enable =
           //false, so a splash can own the window while the world stays dark.
           Screen.PostDraw;
+          end;
 
           if moShowFPS in Options then
           begin
@@ -1064,6 +1081,8 @@ begin
             DrawHelpPanel;
           DrawApiHelpPanel;
           DrawErrorBanner;
+          if DebuggerStopped then
+            DrawDebuggerPausedOverlay;
         finally
           RayLib.EndDrawing;
           FPresentedFrame := True;
@@ -1111,6 +1130,9 @@ begin
     //Yield;
     //ThreadSwitch;
     //Sleep(1); //Why do i need it here, for Radio thread starting?!!!
+    //Do not spin while the script thread is parked in the debugger hook.
+    if DebuggerStopped then
+      Sleep(15);
   until Terminated;
 
   Unload;
@@ -1194,6 +1216,12 @@ end;
 function TTyroEngine.GetScriptPaused: Boolean;
 begin
   Result := TInterlocked.Add(FScriptPause, 0) > 0;
+end;
+
+function TTyroEngine.GetDebuggerStopped: Boolean;
+begin
+  Result := (FScriptThread <> nil) and (FScriptThread.Script <> nil) and
+    FScriptThread.Script.DebuggerStopped;
 end;
 
 procedure TTyroEngine.QueueScreenshot(const AFileName: String);
@@ -2232,6 +2260,27 @@ begin
     Vector2Of(cPad, RayLib.GetScreenHeight - H + cPad), Res.Font.Height, 0, clWhite);
 end;
 
+procedure TTyroEngine.DrawDebuggerPausedOverlay;
+const
+  cTitle = 'DEBUGGER PAUSED';
+  cHint = 'Execution is stopped in the debugger. Resume or detach from the editor to continue.';
+  cPad = 10;
+var
+  W, H: Integer;
+  Title: UTF8String;
+begin
+  W := RayLib.GetScreenWidth;
+  H := RayLib.GetScreenHeight;
+  { Semi-transparent wash over the frozen frame; the game itself is not drawn
+    while stopped, so this reads as a clean dark panel. }
+  RayLib.DrawRectangle(0, 0, W, H, clBlack.ReplaceAlpha(200));
+  Title := UTF8String(cTitle);
+  RayLib.DrawTextEx(Res.Font.Data, PUTF8Char(Title),
+    Vector2Of(cPad, H div 2 - Res.Font.Height * 2), Res.Font.Height * 2, 0, clYellow);
+  RayLib.DrawTextEx(Res.Font.Data, PUTF8Char(UTF8String(cHint)),
+    Vector2Of(cPad, H div 2), Res.Font.Height, 0, clWhite);
+end;
+
 procedure TTyroEngine.Start;
 begin
   FScriptState := [];
@@ -2742,7 +2791,7 @@ begin
     //on_update/on_collide and control work are all skipped while a pause is
     //active, so the last drawn frame stays as it is. Only the scene stops
     //changing; the window keeps presenting frames and audio keeps streaming.
-    if ScriptPaused then
+    if ScriptPaused or DebuggerStopped then
       Exit;
     //One shared slow-motion factor for the whole scene step: the script's
     //update() got the same stretched frame time in the run loop above, so

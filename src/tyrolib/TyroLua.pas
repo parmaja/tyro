@@ -1099,6 +1099,7 @@ type
     //install the hook before the worker runs, tear it down after.
     procedure DebuggerStart;
     procedure DebuggerStop;
+    function GetDebuggerStopped: Boolean; override;
     //Look up the global AName and pcall it on the main thread. AArgs arguments
     //must already be on the stack (they are consumed); an absent or non-function
     //global just drains the stack and is ignored. Errors are reported via DoError.
@@ -3400,10 +3401,17 @@ end;
 
 //DBGp: tear the session down. Restores the previous hook and closes the
 //socket; safe to call when no session was started.
+function TLuaScript.GetDebuggerStopped: Boolean;
+begin
+  Result := (FDebugger <> nil) and FDebugger.DebuggerStopped;
+end;
+
 procedure TLuaScript.DebuggerStop;
 begin
   if FDebugger = nil then
     Exit;
+  { Let the editor know the run ended (no-op when a stop/detach already did). }
+  FDebugger.NotifyFinished;
   FDebugger.Detach;
   { The hook borrows the session (no interface ref), so the session's single
     owning reference is the FDebugger field; Free releases it cleanly. }

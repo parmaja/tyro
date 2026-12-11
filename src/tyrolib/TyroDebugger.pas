@@ -27,7 +27,7 @@ unit TyroDebugger;
 interface
 
 uses
-  Classes, SysUtils,
+  Classes, SysUtils, SyncObjs,
   LuaAPI, LuaDebugger, LuaDebuggerHook, LuaDbgpVars,
   mnStreams, mnSockets, mnClients, WinSock2;
 
@@ -70,6 +70,15 @@ type
     { True once the current stop has been announced with a <stop> notification,
       so the pause loop does not re-announce it on every served command. }
     FStopAnnounced: Boolean;
+    { True once a status="stopping" response has been sent (stop/detach, or the
+      script reaching its end), so the end-of-run message is never duplicated. }
+    FStoppingSent: Boolean;
+    { Interlocked: True for the whole duration of a debugger stop - the hook
+      blocks inside Pause, and the engine main loop polls this to freeze the
+      scene and paint the paused overlay. Set on Pause entry, cleared on the
+      verdict that resumes execution. }
+    FDebuggerStopped: LongInt;
+    function GetDebuggerStopped: Boolean;
     function Limits: TLuaDbgpVarLimits;
     function ServeBreakpointSet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
     function ServeBreakpointRemove(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
@@ -93,9 +102,17 @@ type
     procedure Attach;
     { Restores the previous hook and closes the socket. }
     procedure Detach;
+    { Tells the editor the script finished without a stop/detach command, so it
+      disconnects (miniEdit drops the connection on status="stopping"). Safe to
+      call more than once; a stop/detach already sent the same notification. }
+    procedure NotifyFinished;
     { The hook; the host clears its PauseHandler before freeing the session so
       the interface refcount drops to the single owning reference. }
     property Hook: TLuaDbgpHook read FHook;
+    { True while the script is blocked in a debugger stop. Polled by the engine
+      main loop (through TLuaScript) to freeze the game and show a paused
+      overlay. Interlocked: written on the script thread, read on the main one. }
+    property DebuggerStopped: Boolean read GetDebuggerStopped;
     procedure Pause(AContext: Pointer; const ALocation: TLuaDbgpLocation;
       out AVerdict: TLuaDbgpPauseVerdict);
   end;
@@ -200,6 +217,8 @@ begin
   inherited Create;
   FFileName := AFileName;
   FStopAnnounced := False;
+  FStoppingSent := False;
+  FDebuggerStopped := 0;
   FTransport := TTyrDbgpTransport.Create;
   FDebugger := TLuaDebugger.Create(FTransport);
   FHook := TLuaDbgpHook.Create(AState);
@@ -238,6 +257,17 @@ begin
   FHook.Detach;
   if FTransport <> nil then
     FTransport.Close;
+end;
+
+procedure TTyrDbgpSession.NotifyFinished;
+begin
+  if FStoppingSent then
+    Exit;
+  { Normal end of script: the editor may still be waiting for the run/step it
+    last sent. An unsolicited response with status="stopping" satisfies it and
+    makes miniEdit close the connection; DebuggerStop closes it right after. }
+  FDebugger.SendResponse('run', '-1', 'stopping', '', '');
+  FStoppingSent := True;
 end;
 
 function TTyrDbgpSession.Limits: TLuaDbgpVarLimits;
@@ -303,12 +333,14 @@ end;
 function TTyrDbgpSession.ServeStop(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
 begin
   FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), 'stopping', '', '');
+  FStoppingSent := True;
   Result := ppStop;
 end;
 
 function TTyrDbgpSession.ServeDetach(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
 begin
   FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), 'stopping', '', '');
+  FStoppingSent := True;
   Result := ppDetach;
 end;
 
@@ -404,12 +436,20 @@ begin
   end;
 end;
 
+function TTyrDbgpSession.GetDebuggerStopped: Boolean;
+begin
+  Result := TInterlocked.Add(FDebuggerStopped, 0) <> 0;
+end;
+
 procedure TTyrDbgpSession.Pause(AContext: Pointer;
   const ALocation: TLuaDbgpLocation; out AVerdict: TLuaDbgpPauseVerdict);
 var
   Cmd: TLuaDbgpCommand;
   Reason: string;
 begin
+  { Publish the stop to the engine's main loop before any socket work. The
+    script thread is about to block here until the editor resumes it. }
+  TInterlocked.Exchange(FDebuggerStopped, 1);
   AVerdict := ppResume;
   //AContext/ALocation are unused: the hook already resolved the frame into
   //FHook.CurrentFrame, and the session is its own context.
@@ -434,12 +474,16 @@ begin
       Cmd.Free;
     end;
     if AVerdict <> ppResume then
+    begin
+      TInterlocked.Exchange(FDebuggerStopped, 0);
       Exit;
+    end;
     { Served a command and staying stopped: the next stop is a new one, so
       allow it to be announced again. }
     FStopAnnounced := False;
   end;
   { Transport closed while stopped: let the script run on unimpeded. }
+  TInterlocked.Exchange(FDebuggerStopped, 0);
   AVerdict := ppRun;
 end;
 

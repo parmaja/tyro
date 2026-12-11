@@ -911,6 +911,9 @@ type
     procedure Init; virtual;
     procedure Run; virtual; abstract;
     procedure AfterRun; virtual;
+    //* True while the DBGp debugger has this script stopped in its hook.
+    //* The engine main loop polls it to freeze the scene; TLuaScript overrides.
+    function GetDebuggerStopped: Boolean; virtual;
   public
     constructor Create(ASource: string); virtual;
     destructor Destroy; override;
@@ -953,6 +956,8 @@ type
     //* this to tell an engine-driven script that ended its own run from one that
     //* simply finished its top-level chunk.
     property Stopped: Boolean read GetStopped;
+    //* True while the DBGp debugger has the script stopped in the hook.
+    property DebuggerStopped: Boolean read GetDebuggerStopped;
     //* The engine took the script's state over for main-thread update()/draw()
     //* callbacks. Active is already False by then (the top-level chunk returned),
     //* so queue admission (AddQueueObject) and the drawing-cycle gate consult
@@ -2585,6 +2590,11 @@ end;
 function TTyroScript.GetStopped: Boolean;
 begin
   Result := TInterlocked.Add(FStopRequested, 0) <> 0;
+end;
+
+function TTyroScript.GetDebuggerStopped: Boolean;
+begin
+  Result := False;
 end;
 
 function TTyroScript.GetHandoff: Boolean;
