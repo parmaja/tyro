@@ -1,11 +1,12 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-4 done.** `miniLua/LuaDebugger.pas` (protocol core),
-> `miniLua/LuaDebuggerHook.pas` (Lua hook integration), `miniLua/LuaDbgpVars.pas`
-> (variables/eval layer) and the Tyro host glue (`src/tyrolib/TyroDebugger.pas`,
-> transport adapter + pause session) exist and are wired behind `IsDebug`. A
-> full DBGp session (connect, attach, breakpoint, step, inspect, detach) runs
-> end-to-end against a test listener. Engine freeze/overlay/quit is Subtask 5.
+> **Status: Subtasks 0-5 done, Subtask 6a passed.** `miniLua/LuaDebugger.pas`
+> (protocol core), `miniLua/LuaDebuggerHook.pas` (Lua hook integration),
+> `miniLua/LuaDbgpVars.pas` (variables/eval layer) and the Tyro host glue
+> (`src/tyrolib/TyroDebugger.pas`, transport adapter + pause session) exist and
+> are wired behind `IsDebug`. A full DBGp session (connect, attach, breakpoint,
+> step, inspect, detach) runs end-to-end against a test listener. Next: the
+> real miniEdit GUI test (Subtask 6b/6c).
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -361,3 +362,27 @@ the debugger is active:
     so miniEdit disconnects. Verified: `tyro -debug --exit` exits 0 with a full listener session.
 - [ ] **Subtask 6 — Verify end-to-end with miniEdit.** Breakpoint/step/continue/watches/eval in a
   real Lua script; also check against the `DebugServer` stub. Test files live in `temp/`.
+  - Done 2026-12-11: **6a — emulator verification passed.** `temp/dbgp_listener.lpr`
+    (faithful miniEdit emulator over minilib `TmnClientSocket`) ran a full session
+    against `tyro -debug`: `fail=0`, `detach=True`. init (`idekey="tyro"`),
+    feature_set x3, `breakpoint_set -t line -n 8` -> `id="1"`, exception bps, run,
+    `property_value -n total` -> `type="int" encoding="base64"` (decodes to 10),
+    `stack_get` -> `file:///...` URI + `lineno="8"`, step_over, detach
+    `status="stopping"`; tyro exited on its own. Fixes landed along the way:
+    - miniLua: `LuaDbgpUriToPath` (convert `-f` URIs to local paths before storing
+      breakpoints); `DbgpUriEncode` keep-set widened (`/` and `:` stay literal so
+      FPC `uriparser.URIToFilename` round-trips) and `BuildStackXml` emits the
+      filename from `FSourceFileName`; `LuaDbgpValueString`/`LuaDbgpLookupValue`/
+      `LuaDbgpEvalValue` + bounded `LuaDbgpTableString` for watch/eval values.
+    - Tyro: `ServeBreakpointSet` reads `-n` first (with `-l` fallback) and maps the
+      `-f` URI back to a path; `ServePropertyValue`/`ServeEval` use miniEdit
+      "path 1" — `type` + `encoding="base64"` on the response root with the value
+      as its direct text (miniEdit does not parse `<property><contents>` children).
+    - **Unsolicited `<stop>` removed** from `TTyrDbgpSession.Pause`: miniEdit reads
+      exactly two chunks per command (`ReadRespond`) and never consumes a `<stop>`
+      (`TdbgpRun.DoExecute` is empty), so an extra `<stop>` shifted every later
+      response by one message. `ServeRun`/`ServeStep` alone keep the editor in step.
+  - Pending: **6b** — build + run the `DebugServer` stub
+    (`D:\lab\pascal\miniEdit\source\test\DebugServer\mnDebugServer.dpr`).
+  - Pending: **6c** — real miniEdit GUI test (`D:\lab\pascal\miniEdit\bin\mne64.exe`,
+    listener on port 9000).

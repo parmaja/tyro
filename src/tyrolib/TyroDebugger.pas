@@ -67,9 +67,6 @@ type
     FDebugger: TLuaDebugger;
     FHook: TLuaDbgpHook;
     FFileName: string;
-    { True once the current stop has been announced with a <stop> notification,
-      so the pause loop does not re-announce it on every served command. }
-    FStopAnnounced: Boolean;
     { True once a status="stopping" response has been sent (stop/detach, or the
       script reaching its end), so the end-of-run message is never duplicated. }
     FStoppingSent: Boolean;
@@ -216,7 +213,6 @@ constructor TTyrDbgpSession.Create(AFileName: string; AState: Plua_State);
 begin
   inherited Create;
   FFileName := AFileName;
-  FStopAnnounced := False;
   FStoppingSent := False;
   FDebuggerStopped := 0;
   FTransport := TTyrDbgpTransport.Create;
@@ -284,10 +280,15 @@ var
   Line: Integer;
   Id: Integer;
 begin
-  { The editor sends -t type -f file -l line; only file breakpoints matter. }
+  { miniEdit sends -t line -n <line> -f <file:///URI>; some debuggers use -l for
+    the line. Read -n first, fall back to -l. The -f value is a file URI (miniEdit
+    FileNameToURI), so map it back to a local path before storing it - the hook's
+    DbgpFileMatches then compares paths (suffix-tolerant), not raw URIs. }
   ACmd.GetOption('t', SType);
   ACmd.GetOption('f', SFile);
-  ACmd.GetOption('l', SLine);
+  if not ACmd.GetOption('n', SLine) then
+    ACmd.GetOption('l', SLine);
+  SFile := LuaDbgpUriToPath(SFile);
   Line := StrToIntDef(SLine, -1);
   if (SType = '') or SameText(SType, 'line') then
   begin
@@ -378,19 +379,34 @@ end;
 
 function TTyrDbgpSession.ServePropertyValue(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
 var
-  SName, SValue: string;
+  SName, SValue, SType: string;
 begin
+  { miniEdit reads a watch value as the response root's OWN text (base64) with
+    type/encoding attributes on the root - it does not parse <property>/<contents>
+    children here. See TdbgpCustomGetWatch.DoExecute in miniEdit
+    source/lib/dbgpServers.pas. So emit path-1: type + encoding="base64" on the
+    root, the base64 value as the root's text. }
   ACmd.GetOption('n', SName);
-  SValue := LuaDbgpPropertyGet(FHook.State, FHook.CurrentFrame, SName, Limits);
-  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '', SValue);
+  if LuaDbgpLookupValue(FHook.State, FHook.CurrentFrame, SName, Limits, SValue, SType) then
+    FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '',
+      'type="' + SType + '" encoding="base64"', LuaDbgpBase64(SValue))
+  else
+    FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '', '');
   Result := ppResume;
 end;
 
 function TTyrDbgpSession.ServeEval(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+var
+  SValue, SType: string;
 begin
-  { ACmd.Data carries "echo <expr>"; LuaDbgpEval strips the echo prefix. }
-  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '',
-    LuaDbgpEval(FHook.State, ACmd.Data, Limits));
+  { ACmd.Data carries "echo <expr>"; LuaDbgpEvalValue strips the echo prefix and
+    evaluates it. Same path-1 shape as property_value so the result is readable
+    text (miniEdit's eval DoExecute is empty, but keep the response valid). }
+  if LuaDbgpEvalValue(FHook.State, ACmd.Data, Limits, SValue, SType) then
+    FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '',
+      'type="' + SType + '" encoding="base64"', LuaDbgpBase64(SValue))
+  else
+    FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '', '');
   Result := ppResume;
 end;
 
@@ -445,7 +461,6 @@ procedure TTyrDbgpSession.Pause(AContext: Pointer;
   const ALocation: TLuaDbgpLocation; out AVerdict: TLuaDbgpPauseVerdict);
 var
   Cmd: TLuaDbgpCommand;
-  Reason: string;
 begin
   { Publish the stop to the engine's main loop before any socket work. The
     script thread is about to block here until the editor resumes it. }
@@ -453,17 +468,12 @@ begin
   AVerdict := ppResume;
   //AContext/ALocation are unused: the hook already resolved the frame into
   //FHook.CurrentFrame, and the session is its own context.
-  { Announce this stop to the editor exactly once. The hook fires Pause again
-    for every command served at the same stop, so the flag keeps the <stop>
-    notification from repeating. The initial pause only lets the editor send
-    its init commands (feature_set, breakpoint_set, run), so it is not a stop
-    and is not announced. }
-  if (not FStopAnnounced) and (not FHook.InInitialPause) then
-  begin
-    Reason := 'breakpoint';
-    FDebugger.SendStop(Reason, FFileName, ALocation.Line);
-    FStopAnnounced := True;
-  end;
+  { No unsolicited <stop> notification here. miniEdit's queue model reads
+    exactly one two-chunk message per command (run, property_value, stack_get,
+    ...) and never consumes a <stop>: TdbgpRun.DoExecute is empty and
+    ReadRespond treats whatever second chunk arrives as that command's answer.
+    An extra <stop> would shift every later response by one message, so run and
+    step are answered by ServeRun/ServeStep alone and the editor stays in step. }
   { Read one editor command and serve it. A read that yields nothing (editor
     idle or socket closed) keeps the stop served until a command arrives. }
   while FDebugger.ReadCommand(Cmd) do
@@ -478,9 +488,6 @@ begin
       TInterlocked.Exchange(FDebuggerStopped, 0);
       Exit;
     end;
-    { Served a command and staying stopped: the next stop is a new one, so
-      allow it to be announced again. }
-    FStopAnnounced := False;
   end;
   { Transport closed while stopped: let the script run on unimpeded. }
   TInterlocked.Exchange(FDebuggerStopped, 0);
