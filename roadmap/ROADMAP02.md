@@ -246,7 +246,10 @@ split big tasks into subtasks).
       a DBGp host session (`TTyrDbgpSession`) serving `breakpoint_set/remove`,
       `step_into/over/out`, `run/stop` over the miniLua client, driven by
       `-debug` and wired to miniEdit (roadmap/DEBUG.md Subtasks 6a-7).
-- [ ] Error jump (`GotoLine`) has no test.
+- [x] Error jump tested (2026-12-11): `temp/error_jump_test.lpr` drives a real
+      `ReportScriptError` (`@tyro_script:7: ...`) through `ShowEditor` and
+      checks the buffer loads, `ErrorLine` stays 7 and the caret parks on line
+      7 col 0. `TyroEditor` gains read-only `CaretLine`/`CaretCol` for it.
 - [ ] Sandbox caveats: no `--safe` classroom switch, network unrestricted
       (`http_get`/`http_post`/`radio` with no allow-list,
       `TyroEngines.pas:2646-2730`), scripts can overwrite `main.tyro` and

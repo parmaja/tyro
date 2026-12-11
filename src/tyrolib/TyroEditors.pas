@@ -181,6 +181,10 @@ type
      while it is on. }
     property OverwriteMode: Boolean read FOverwrite write SetOverwriteMode;
     property LineCount: Integer read GetLineCount;
+    {* The caret position, 0-based. The error-jump test reads CaretLine to
+     verify GotoLine landed on the line the engine flagged. }
+    property CaretLine: Integer read FCaretLine;
+    property CaretCol: Integer read FCaretCol;
     property OnClose: TEditorCloseEvent read FOnClose write FOnClose;
     property OnSave: TEditorSaveEvent read FOnSave write FOnSave;
   end;
