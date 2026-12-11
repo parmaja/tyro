@@ -17,6 +17,7 @@ The following commands are built in:
 | `run` | Run the loaded script (like `F5`; reruns it when it is already running) |
 | `stop` | Stop the running script |
 | `state` | Show which script is loaded and whether it is running |
+| `debug [on\|off]` | Toggle the DBGp auto-connect (same switch as `--debug`); a bare `debug` reports the current state. Connects to the debug server at the next run |
 | `new [game\|draw\|sprite] [name]` | Create a starter script in the editor |
 | `edit` | Open the script editor (like `F2`) |
 | `sprite` | Open the sprite editor (like `F3`) |

@@ -305,6 +305,9 @@ type
     procedure Edit_Command(Params: TStrings);
     procedure Sprite_Command(Params: TStrings);
     procedure New_Command(Params: TStrings);
+    //* Console `debug [on|off]`: toggle the DBGp auto-connect (IsDebug), the
+    //* same switch the --debug command-line option sets. See Debug_Command.
+    procedure Debug_Command(Params: TStrings);
 
     procedure EditorClosed(Sender: TObject);
     procedure EditorSave(Sender: TObject);
@@ -4477,6 +4480,7 @@ begin
   Commands.Add('new', [], New_Command, 'New starter script: new [game|draw|sprite] [name]');
   Commands.Add('edit', [], Edit_Command, 'Edit a script, .png or .sprite (F2)');
   Commands.Add('sprite', [], Sprite_Command, 'Open the sprite editor (F3)');
+  Commands.Add('debug', [], Debug_Command, 'Toggle DBGp auto-connect: debug [on|off]');
   Console.CommandNames.Clear;
   for aCommand in Commands do
   begin
@@ -4605,6 +4609,37 @@ end;
 procedure TTyroEngine.Stop_Command(Params: TStrings);
 begin
   StopScriptRun;
+end;
+
+//Console `debug [on|off]`: toggle the DBGp auto-connect, the same switch the
+//--debug command-line option sets. IsDebug gates TLuaScript.DebuggerStart, so
+//the session connects to the editor listener (127.0.0.1:9000) at the start of
+//the next run; `debug off` stops it. A bare `debug` reports the current state.
+//The toggle only takes effect at a run boundary (BeforeRun/AfterRun), never
+//mid-run, so it cannot race the worker thread's Lua state.
+procedure TTyroEngine.Debug_Command(Params: TStrings);
+begin
+  if (Params.Count = 0) then
+  begin
+    if IsDebug then
+      Console.Writeln('debug is on - DBGp auto-connects at the next run (127.0.0.1:9000)')
+    else
+      Console.Writeln('debug is off');
+    Exit;
+  end;
+
+  if SameText(Params[0], 'on') then
+  begin
+    IsDebug := True;
+    Console.Writeln('debug on - DBGp will auto-connect at the next run (127.0.0.1:9000)');
+  end
+  else if SameText(Params[0], 'off') then
+  begin
+    IsDebug := False;
+    Console.Writeln('debug off - DBGp auto-connect disabled');
+  end
+  else
+    Console.Writeln('Usage: debug [on|off]');
 end;
 
 procedure TTyroEngine.Load_Command(Params: TStrings);

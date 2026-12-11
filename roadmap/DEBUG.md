@@ -1,14 +1,14 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-7 done; 6a/6b/6c passed.** `miniLua/LuaDebugger.pas`
+> **Status: Subtasks 0-8 done; 6a/6b/6c passed.** `miniLua/LuaDebugger.pas`
 > (protocol core), `miniLua/LuaDebuggerHook.pas` (Lua hook integration),
 > `miniLua/LuaDbgpVars.pas` (variables/eval layer) and the Tyro host glue
 > (`src/tyrolib/TyroDebugger.pas`, transport adapter + pause session) exist and
 > are wired behind `IsDebug`. A full DBGp session (connect, attach, breakpoint,
 > step, inspect, detach) runs end-to-end against a test listener (6a), a minilib
 > `TmnListener` demo (6b), and the real miniEdit GUI (6c). Subtask 7 adds
-> `debug.log(msg)` → editor message list over DBGp `<message>`. The debugger
-> roadmap is complete.
+> `debug.log(msg)` → editor message list over DBGp `<message>`; Subtask 8 adds the
+> console `debug [on|off]` toggle. The debugger roadmap is complete.
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -363,7 +363,7 @@ the debugger is active:
   - `TTyrDbgpSession.NotifyFinished` sends an unsolicited `<response status="stopping">` when the
     script ends without a stop/detach (a stop/detach already sent it, guarded by `FStoppingSent`),
     so miniEdit disconnects. Verified: `tyro -debug --exit` exits 0 with a full listener session.
-- [ ] **Subtask 6 — Verify end-to-end with miniEdit.** Breakpoint/step/continue/watches/eval in a
+- [x] **Subtask 6 — Verify end-to-end with miniEdit.** Breakpoint/step/continue/watches/eval in a
   real Lua script; also check against the `DebugServer` stub. Test files live in `temp/`.
   - Done 2026-12-11: **6a — emulator verification passed.** `temp/dbgp_listener.lpr`
     (faithful miniEdit emulator over minilib `TmnClientSocket`) ran a full session
@@ -438,3 +438,14 @@ the debugger is active:
     ran the full handshake, then drained **5/5** `<message>` packets with the exact
     text (multi-arg tab join and XML escaping intact), `fail=0`; the same script run
     **without** `-debug` exits 0 via the local-log fallback.
+- [x] **Subtask 8 — console `debug [on|off]` toggle (2026-12-12).** The DBGp
+  auto-connect can now be flipped from the interactive console without restarting.
+  - **Tyro** (`TyroEngines.pas`): new `Debug_Command` registered as `debug`.
+    `debug on`/`debug off` set the `IsDebug` global — the same switch `--debug`
+    sets — which gates `TLuaScript.DebuggerStart`; a bare `debug` reports the
+    current state, a bad argument prints usage. The toggle only takes effect at a
+    run boundary (`BeforeRun`/`AfterRun`), never mid-run, so it cannot race the
+    worker thread's Lua state.
+  - **Verified** (`temp/debug_cmd_test.lpr`): 8 checks — on/off toggle, case
+    insensitivity, bare-state report, usage path, and registration — `fail=0`.
+  - Documented in `docs/console.md`.
