@@ -19,6 +19,7 @@
 --======================================================================
 
 local C = require("cars_const")
+local Track = require("cars_track")
 
 window.show(C.W, C.H)
 window.fps = C.FPS
@@ -30,9 +31,14 @@ local state = "boot"             -- boot -> menu -> play (+ paused flag)
 local paused = false
 local boot = C.BOOT_TIME
 local autostart = false
+local seed = (millis() % 100000) + 1
 for i = 1, #args do
   if args[i] == "autostart" then autostart = true end
+  if args[i] == "seed" and tonumber(args[i + 1]) then
+    seed = math.floor(tonumber(args[i + 1]))
+  end
 end
+local track = nil                -- generated circuit (cars_track, Phase 2)
 
 local car = nil                  -- the 3D player car (models object)
 local car_sized = false
@@ -60,6 +66,7 @@ function init()
 end
 
 local function boot_world()
+  track = Track.generate(seed, C)
   car = models.new("player_car")
   car:load(C.CAR_FILE)
   car.roll = C.CAR_ROLL          -- 180: top of the car faces the eye (§2.2 probe)
@@ -169,5 +176,43 @@ function draw()
     if paused then
       center_text("PAUSED", 300, colors.yellow)
     end
+  end
+
+  -- Whole-circuit minimap (Phase 2 debug draw; becomes the Phase 7 HUD
+  -- minimap): loop polyline top-right, green=start, blue=river,
+  -- yellow=stub position along the lap.
+  if track then
+    local bw = math.max(track.maxx - track.minx, 1)
+    local bh = math.max(track.maxy - track.miny, 1)
+    local sc = math.min(124 / bw, 124 / bh)
+    local ox = C.W - 140 + (124 - bw * sc) / 2
+    local oy = 64 + (124 - bh * sc) / 2
+    local function mm(s)
+      local x, y = track.at(s)
+      return ox + (x - track.minx) * sc, oy + (y - track.miny) * sc
+    end
+    screen.color = colors.black
+    screen.rectangle(C.W - 140, 60, 136, 136, true)
+    screen.color = colors.white
+    local stride = math.max(1, math.floor(track.n / 180))
+    local lx, ly = mm(0)
+    for i = stride, track.n, stride do
+      local nx, ny = mm(track.cum[i])
+      screen.line(lx, ly, nx, ny, 1)
+      lx, ly = nx, ny
+    end
+    local fx, fy = mm(0)
+    screen.line(lx, ly, fx, fy, 1)
+    screen.color = colors.green
+    local gx, gy = mm(0)
+    screen.circle(gx, gy, 3, true)
+    screen.color = colors.blue
+    local bx, by = mm(track.river_s)
+    screen.circle(bx, by, 3, true)
+    screen.color = colors.yellow
+    local cx2, cy2 = mm(stub_dist % track.L)
+    screen.circle(cx2, cy2, 3, true)
+    screen.color = colors.white
+    screen.text(C.W - 136, 200, "seed " .. seed)
   end
 end

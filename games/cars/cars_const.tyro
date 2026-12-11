@@ -30,4 +30,18 @@ C.STUB_STEER = 150               -- px/s lateral nudge across the stub road
 C.STUB_ROAD_W = 230              -- stub road width (real ROAD_W lands Phase 3)
 C.STUB_U_MAX = 88                -- stub lateral clamp
 
+-- Track generation (Phase 2, cars_track.tyro; roadmap §3.1/§3.3)
+C.TRACK_R_MIN = 1200             -- control-point radius range (world px)
+C.TRACK_R_MAX = 2200
+C.TRACK_POINTS_MIN = 14          -- control points per circuit
+C.TRACK_POINTS_MAX = 20
+C.TRACK_RADIUS_STEP = 450        -- max radius jump between neighbours
+C.SAMPLE_STEP = 4                -- arc-table sample spacing (px)
+C.START_WINDOW = 200             -- straightest window pinned to s=0 (px)
+C.RIVER_WINDOW = 400             -- straight considered for the leap (px)
+C.HILL_H = 70                    -- elevation amplitude budget (world px)
+C.HILL_SLOPE_MAX = 0.09          -- steepest allowed |dh/ds|
+C.FLATTEN_HALF = 500             -- elevation flattened within this of river centre
+C.FLATTEN_EDGE = 250             -- blend width at the flatten boundary (wide = no slope spike)
+
 return C

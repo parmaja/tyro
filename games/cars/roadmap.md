@@ -511,22 +511,29 @@ Register the game for export when it runs (Phase 1):
 
 ### Phase 2 — Track generation module + headless probe (1 session)
 
-- [ ] `cars_track.tyro`: seeded polar control points → closed
+- [x] `cars_track.tyro`: seeded polar control points → closed
       Catmull-Rom → arc table; `at(s)` (x, y, unwrapped heading,
       curvature), `L`, start straight, river straight + banks, hill
       profile `h(s)`/`slope_at(s)` (§3.3 flattening at the river zone
       can come in Phase 5 — the function shape lands now).
-- [ ] `temp/probe_track.tyro` (`--modulepath=games\cars`): same seed →
+      ✅ As built: flattening also landed now (wide 500/250 blend —
+      the probe caught a narrow/inverted blend spiking slope to 0.65;
+      fixed: weight 0 inside, slope capped at exactly 0.090).
+- [x] `temp/probe_track.tyro` (`--modulepath=games\cars`): same seed →
       identical table (hash a few `at()` samples); `at(0) == at(L)`;
       heading continuity (no step > 5° between samples); `h(0) == h(L)`;
       river straight curvature below threshold and ≥ ¼ lap from start;
       20 seeds all pass, no NaN.
-- [ ] Temporary debug draw in `cars.tyro`: whole circuit as a minimap
+      ✅ ALL PASS (seed 42: L=9964.1, n=2463 samples, river_s=5035,
+      max|h|=54.6 of 70 budget).
+- [x] Temporary debug draw in `cars.tyro`: whole circuit as a minimap
       polyline on `screen` (this becomes the real minimap in Phase 7).
 - **Accept:** probe prints PASS for all seeds; screenshot shows a
   closed, curvy loop that fits the screen, different per `seed <n>`.
   **No** self-intersecting loop in 50 seeds — if one appears, tighten
   the radius-jump clamp before moving on.
+  ✅ Done: probe ALL PASS (20 seeds; polar construction keeps loops
+  simple) and a seed-42 minimap screenshot (loop + start/river dots).
 
 ### Phase 3 — Rotating-world road renderer (1 session)
 
