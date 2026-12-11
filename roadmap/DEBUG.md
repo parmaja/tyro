@@ -1,12 +1,13 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-5 done, Subtasks 6a/6b passed.** `miniLua/LuaDebugger.pas`
+> **Status: Subtasks 0-6 done; 6a/6b/6c passed.** `miniLua/LuaDebugger.pas`
 > (protocol core), `miniLua/LuaDebuggerHook.pas` (Lua hook integration),
 > `miniLua/LuaDbgpVars.pas` (variables/eval layer) and the Tyro host glue
 > (`src/tyrolib/TyroDebugger.pas`, transport adapter + pause session) exist and
 > are wired behind `IsDebug`. A full DBGp session (connect, attach, breakpoint,
-> step, inspect, detach) runs end-to-end against a test listener (6a) and against
-> a minilib `TmnListener` demo (6b). Next: the real miniEdit GUI test (6c).
+> step, inspect, detach) runs end-to-end against a test listener (6a), a minilib
+> `TmnListener` demo (6b), and the real miniEdit GUI (6c). The debugger roadmap
+> is complete.
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -399,5 +400,14 @@ the debugger is active:
     accepting. Wire encoding note: in `{$mode objfpc}` `string` is AnsiString, so
     `TStreamHelper.WriteString` emits one byte/char (ANSI) — exactly what the
     debuggee expects.
-  - Pending: **6c** — real miniEdit GUI test (`D:\lab\pascal\miniEdit\bin\mne64.exe`,
-    listener on port 9000).
+  - Done 2026-12-11: **6c — real miniEdit GUI test passed.** miniEdit wiring:
+    the Lua tendency (`mneLuaClasses.pas`, commit d072c62) and the Tyro tendency
+    (`mneTyroClasses.pas`, commit b7823cd) both return `TdbgpDebugger.Create`
+    (port 9000 listener) from `CreateDebugger`, and `DoRun` adds `-debug` so
+    tyro.exe connects back as the debuggee. GUI test with `temp/dbgp_test.tyro`:
+    Debug Mode listener on 9000, breakpoint pause, live watch (`total`), step
+    over across all lines, step_into/step_out with the correct call stack. One
+    bug found and fixed here (commit df81516): an idle editor made the blocking
+    command read time out and the session drop/resume; `TTyrDbgpTransport.Read`
+    now waits out idle timeouts while the socket is connected (verified: a 25s
+    pause survived and stepping stayed correct).
