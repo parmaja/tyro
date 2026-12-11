@@ -71,6 +71,11 @@ running script. A run starts from a clean window: the controls and the sprites t
 previous run created are freed and both canvases (board and window) are cleared,
 while the console, the output panel, the editor and the `F4` picker stay put.
 
+While the editor holds unsaved changes the engine mirrors the buffer every few
+seconds to a hidden `.autosave` folder next to the script, so a crash cannot lose
+it; the next start restores the mirror automatically when it is newer than the
+file, and a normal save (`CTRL`+`S`) clears it.
+
 ```lua
 window.show()
 while true do

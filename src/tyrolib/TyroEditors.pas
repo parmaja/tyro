@@ -78,6 +78,7 @@ type
     FOnClose: TEditorCloseEvent;
     FOnSave: TEditorSaveEvent;
     function GetLineCount: Integer;
+    function GetSource: string;
     function GetLineLength(ALine: Integer): Integer;
     function GetGutterWidth: Integer;
     function GetVisibleLines: Integer;
@@ -168,6 +169,9 @@ type
     procedure Close;
 
     property FileName: string read FFileName write FFileName;
+    {* The whole buffer as text, without touching the modified flag: the autosave
+     reads it every few seconds and must not clear "unsaved changes". }
+    property Source: string read GetSource;
     property ErrorLine: Integer read FErrorLine write FErrorLine;
     property ErrorMessage: string read FErrorMessage write FErrorMessage;
     property Modified: Boolean read FModified;
@@ -258,6 +262,11 @@ end;
 function TyroEditor.GetLineCount: Integer;
 begin
   Result := FLines.Count;
+end;
+
+function TyroEditor.GetSource: string;
+begin
+  Result := FLines.Text;
 end;
 
 function TyroEditor.GetLineLength(ALine: Integer): Integer;

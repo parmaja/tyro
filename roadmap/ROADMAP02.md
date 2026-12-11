@@ -235,7 +235,13 @@ split big tasks into subtasks).
 
 ### P1-5 — Editor and classroom
 
-- [ ] No autosave anywhere in `src/`; a crash loses the buffer.
+- [x] Autosave (2026-12-11): while the F2 editor holds unsaved changes the
+      buffer is mirrored every 5 s to `<work>/.autosave/<name>.autosave`
+      (`TTyroEngine.AutosaveTick`, driven from `Update`), and the next start
+      restores it when it is newer than the file on disk (`RecoverAutosave`,
+      which writes the recovered text back so run/editor/disk agree). A
+      successful save drops the mirror (`ClearAutosave`). Verified headless:
+      newer mirror recovers, older mirror does not.
 - [ ] No step debugger: `docs/DEBUG.md` is a full DBGp design, but
       `src/TyroDebugger.pas` does not exist. Error jump (`GotoLine`) has no test.
 - [ ] Sandbox caveats: no `--safe` classroom switch, network unrestricted

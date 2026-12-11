@@ -45,6 +45,12 @@ const
   TyroVersion: Double = 0.8;
   TyroVersionString = '0.8';
 
+  //* Autosave (P1-5): while the F2 editor holds unsaved changes, the buffer is
+  //* mirrored to a hidden file this often, so a crash cannot lose it. The next
+  //* start restores it when it is newer than the script on disk.
+  cAutosaveInterval = 5.0;
+  cAutosaveDir = '.autosave';
+
   sPromptChar: UTF8string = '>';
   sPromptDOT: UTF8string = '*';
 
@@ -304,6 +310,14 @@ type
     procedure EditorSave(Sender: TObject);
 
     procedure SaveEditorSource;
+    //* Autosave (P1-5): mirror the editor buffer to a hidden file so a crash
+    //* cannot lose unsaved work, and restore it on the next start. See
+    //* AutosaveTick / RecoverAutosave.
+    function AutosaveFileName: string;
+    procedure SaveAutosaveFile(const ASource: string);
+    procedure AutosaveTick;
+    procedure RecoverAutosave;
+    procedure ClearAutosave;
     procedure LoadScriptThread;
     procedure RunScriptThread;
     procedure StopScriptRun;
@@ -387,6 +401,11 @@ type
     //* GetTime() (seconds) when the current run started, so the deadlines above
     //* are measured from the run and not from process start.
     FRunStart: Double;
+    //* Autosave (P1-5): seconds accumulated since the last mirror of the editor
+    //* buffer, and the text last written, so an unchanged buffer is not rewritten
+    //* every interval.
+    FAutoSaveTimer: Double;
+    FAutoSaveLast: string;
     //Cached width of the '999 FPS' label (moShowFPS), measured once.
     FFpsLabelWidth: Integer;
     //* Set once the engine has shown the window by itself after a headless
@@ -853,6 +872,9 @@ begin
   //is shown bigger for it a few lines below.
   aSpriteStart := IsSpriteDocument(ScriptFile);
   LoadScriptThread;
+  //Restore any unsaved buffer a previous session crashed with, before the first
+  //run, so the recovered work is what executes and what the editor opens on.
+  RecoverAutosave;
   Log.WriteLn('WorkPath: ' + Res.WorkPath);
   Options := Options + AOptions;
   Start;
@@ -2447,6 +2469,8 @@ begin
   Res := TTyroResources.Create;
   FControlCapture := nil;
   FOptions := [];
+  FAutoSaveTimer := 0;
+  FAutoSaveLast := '';
   FCanvasLock := TmnCriticalSection.Create;
   World := TTyroWorld.Create(ScreenWidth, ScreenHeight);
   World.Name := 'World';
@@ -2782,6 +2806,9 @@ begin
     WriteLn(Format('FPSLOG tick=%d frames=%d fps=%d ft=%.3fms',
       [TThread.GetTickCount64, FDebugFrameCount, RayLib.GetFPS, RayLib.GetFrameTime * 1000]));
   {$ENDIF}
+  //Mirror the editor buffer before the pause gate below: a paused scene must
+  //still protect unsaved work.
+  AutosaveTick;
   try
     //Audio is never frozen: a pause() must not stall music/radio/waveform
     //playback, which is advanced here and by RayUpdates.Update.
@@ -3556,6 +3583,8 @@ begin
     SaveFileUTF8String(ScriptFile, ScriptSource);
     Log.WriteLn('Saved ' + ScriptFile);
     Editor.SetStatusMessage('Saved ' + ExtractFileName(ScriptFile));
+    //The file now holds the buffer: the crash mirror is redundant, drop it.
+    ClearAutosave;
   except
     on E: Exception do
     begin
@@ -4015,6 +4044,125 @@ begin
   Editor.SaveSource(ScriptSource);
 end;
 
+{* Autosave (P1-5) ------------------------------------------------------------
+
+  A crash while the F2 editor holds unsaved work used to lose that work. These
+  mirror the buffer to a hidden file every few seconds and restore it on the
+  next start. The mirror is best-effort: it never breaks the frame and never
+  clears the editor's modified flag, so "unsaved changes" stays truthful. *}
+
+//The hidden file the current script's buffer is mirrored to. Keyed on the
+//script being edited (falling back to the editor's file, then main.tyro) so an
+//untitled script and its saved form share one autosave.
+function TTyroEngine.AutosaveFileName: string;
+var
+  aBase: string;
+begin
+  Result := '';
+  if (Res = nil) or (Res.WorkPath = '') then
+    Exit;
+  aBase := ScriptFile;
+  if (aBase = '') and (Editor <> nil) then
+    aBase := Editor.FileName;
+  if aBase = '' then
+    aBase := 'main.tyro';
+  Result := IncludeTrailingPathDelimiter(Res.WorkPath) + cAutosaveDir +
+    PathDelim + ExtractFileName(aBase) + '.autosave';
+end;
+
+procedure TTyroEngine.SaveAutosaveFile(const ASource: string);
+var
+  aPath: string;
+begin
+  aPath := AutosaveFileName;
+  if aPath = '' then
+    Exit;
+  ForceDirectories(ExtractFilePath(aPath));
+  SaveFileUTF8String(aPath, ASource);
+end;
+
+//Called every frame from Update: once the interval elapses while the editor
+//holds unsaved changes, mirror the buffer. An unchanged buffer is not rewritten.
+procedure TTyroEngine.AutosaveTick;
+var
+  aSource: string;
+begin
+  if (Editor = nil) or (not Editor.Modified) then
+    Exit;
+  FAutoSaveTimer := FAutoSaveTimer + RayLib.GetFrameTime();
+  if FAutoSaveTimer < cAutosaveInterval then
+    Exit;
+  aSource := Editor.Source;
+  if aSource = FAutoSaveLast then
+    Exit;
+  FAutoSaveTimer := 0;
+  FAutoSaveLast := aSource;
+  try
+    SaveAutosaveFile(aSource);
+  except
+    //Best-effort: a failed mirror must not break the frame.
+  end;
+end;
+
+//Called once at start, after the script is loaded from disk: if the mirror is
+//newer than the file (it holds work that was never saved), restore it into the
+//template so the run and the editor both pick it up.
+procedure TTyroEngine.RecoverAutosave;
+var
+  aPath, aContent: string;
+  aAutoAge, aFileAge: Integer;
+begin
+  if ScriptFile = '' then
+    Exit;
+  aPath := AutosaveFileName;
+  if aPath = '' then
+    Exit;
+  if not SysUtils.FileExists(aPath) then
+    Exit;
+  aAutoAge := SysUtils.FileAge(aPath);
+  if aAutoAge = -1 then
+    Exit;
+  if SysUtils.FileExists(ScriptFile) then
+    aFileAge := SysUtils.FileAge(ScriptFile)
+  else
+    aFileAge := 0;
+  if not ((aFileAge = 0) or (aAutoAge > aFileAge)) then
+    Exit;
+  aContent := mnUtils.LoadFileString(aPath);
+  if aContent = ScriptSource then
+    Exit;
+  //Restore the lost work: put it back into the template and, because the run
+  //re-reads the file from disk (RunScriptThread -> LoadFile), into the file
+  //itself, so the run, the editor and the disk all agree on the recovered
+  //source. The mirror is then redundant and is dropped.
+  ScriptSource := aContent;
+  FAutoSaveLast := aContent;
+  try
+    SaveFileUTF8String(ScriptFile, aContent);
+    ClearAutosave;
+  except
+    //Best-effort: if the folder is read-only the mirror stays for next time.
+  end;
+  Log.WriteLn('Recovered unsaved changes from autosave: ' + aPath);
+  Notice('Recovered unsaved changes (autosave) - press F2 to edit, F5 to run');
+end;
+
+//Drop the mirror once the script is saved for real: the file now holds the same
+//work, so there is nothing left to recover.
+procedure TTyroEngine.ClearAutosave;
+var
+  aPath: string;
+begin
+  aPath := AutosaveFileName;
+  if (aPath <> '') and SysUtils.FileExists(aPath) then
+    try
+      SysUtils.DeleteFile(aPath);
+    except
+      //Best-effort.
+    end;
+  FAutoSaveLast := '';
+end;
+
 //Stop the running worker and drop the main-thread work it may still have queued,
 //so a following run starts from a clean slate.
 procedure TTyroEngine.StopScriptRun;
@@ -4375,6 +4523,8 @@ begin
     ScriptFile := aFileName;
     SaveFileUTF8String(aFileName, ScriptSource);
     Console.Writeln('File saved to ' + aFile);
+    //The file now holds the work: drop the crash mirror for it.
+    ClearAutosave;
 
     LoadScriptThread;
   end;
