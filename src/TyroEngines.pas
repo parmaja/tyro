@@ -2362,7 +2362,13 @@ begin
     aRunFile := ExpandToPath(Config.ReadString('run', ScriptFile), Res.WorkPath);
     if (aRunFile <> '') and (SysUtils.FileExists(aRunFile)) then
       ScriptFile := aRunFile;
-    IsDebug := Config.ReadBool('debug', IsDebug);
+    //A -debug switch on the command line wins over a debug= line in the
+    //config file: TyroApp already set IsDebug from the switch, so only let the
+    //config turn it on, never off.
+    if IsDebug then
+      Config.ReadBool('debug', True)
+    else
+      IsDebug := Config.ReadBool('debug', IsDebug);
     //A packaged game can carry its own window title in fuse.conf.
     World.Title := Config.ReadString('title', World.Title);
     aColor := Config.ReadString('backcolor', '');
@@ -3808,6 +3814,11 @@ begin
   if (aScriptType <> nil) then
   begin
     aScript := aScriptType.ScriptClass.Create(ScriptSource);
+    //The script must know its own file: the DBGp session reports the file URI
+    //to the editor, and the editor maps breakpoints back by path. LoadFile also
+    //re-reads the source from disk, which is what the editor has open.
+    if ScriptFile <> '' then
+      aScript.LoadFile(ScriptFile);
     //Compile on the main thread before the worker exists: a syntax error is
     //reported here, in the source view, and no thread is started just to die.
     if not aScript.Prepare then

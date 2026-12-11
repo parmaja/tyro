@@ -1,9 +1,11 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-3 done.** `miniLua/LuaDebugger.pas` (protocol core),
-> `miniLua/LuaDebuggerHook.pas` (Lua hook integration) and `miniLua/LuaDbgpVars.pas`
-> (variables/eval layer) exist and are registered in `minilua.lpk`. Tyro host glue
-> (`TyroDebugger.pas`, transport adapter) is not built yet.
+> **Status: Subtasks 0-4 done.** `miniLua/LuaDebugger.pas` (protocol core),
+> `miniLua/LuaDebuggerHook.pas` (Lua hook integration), `miniLua/LuaDbgpVars.pas`
+> (variables/eval layer) and the Tyro host glue (`src/tyrolib/TyroDebugger.pas`,
+> transport adapter + pause session) exist and are wired behind `IsDebug`. A
+> full DBGp session (connect, attach, breakpoint, step, inspect, detach) runs
+> end-to-end against a test listener. Engine freeze/overlay/quit is Subtask 5.
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -144,9 +146,9 @@ Before any script execution when debugging, connect to `127.0.0.1:9000` and send
 
 ### Tyro side (host glue)
 
-- A **transport adapter** (small new unit under `src/tyrolib/`, or inline in the script
-  layer) implementing `ILuaDbgpTransport` over `TmnClientSocket` (minilib `MiniSockets`),
-  connecting to `127.0.0.1:9000`.
+- A **transport adapter** (`src/tyrolib/TyroDebugger.pas`, built in Subtask 4) implementing
+  `ILuaDbgpTransport` over `TmnClientSocket` (minilib `MiniSockets`), connecting to
+  `127.0.0.1:9000`. `TTyrDbgpSession` is the pause handler the hook calls on a stop.
 - Gate everything on the existing `IsDebug` flag (`src/TyroEngines.pas:54`, loaded from the
   `debug` config key at `:2365`).
 - Engine freeze / overlay / quit path in `TTyroMain` (Subtask 5).
@@ -227,9 +229,12 @@ the debugger is active:
   table recursion with depth/children bounds.
 
 **Tyro (host glue):**
+- `D:\lab\pascal\tyro\src\tyrolib\TyroDebugger.pas` — **NEW** (Subtask 4): `TTyrDbgpTransport`
+  (ILuaDbgpTransport over `TmnClientSocket`) + `TTyrDbgpSession` (pause handler).
 - `D:\lab\pascal\tyro\src\TyroEngines.pas` — `IsDebug` (`:54`), config load (`:2365`), main loop.
 - `D:\lab\pascal\tyro\src\tyrolib\TyroLua.pas` — callback watchdog `BeginCallbackWatch` /
-  `EndCallbackWatch` / `CallbackWatchHook` (`:1267-1295`) to reconcile with the debugger hook.
+  `EndCallbackWatch` / `CallbackWatchHook` (`:1267-1295`) to reconcile with the debugger hook;
+  `TLuaScript.DebuggerStart`/`DebuggerStop` session lifecycle (Subtask 4).
 - `D:\lab\pascal\tyro\src\tyrolib\TyroScripts.pas` — `TTyroScriptThread`, script lifecycle.
 - `D:\lab\pascal\tyro\src\tyro.lpi` — add MiniSockets (+ the transport-adapter unit); already
   references `..\..\miniLua` and requires the `miniLua` package.
@@ -308,8 +313,38 @@ the debugger is active:
     right-hand side in `return (...)` so the expression's value is captured.
   - **Number typing:** integral values render as `type="int"`, else `float`, decided by
     `lua_tointegerx` (avoids `Trunc`'s invalid-op on NaN/Inf/`maxinteger`).
-- [ ] **Subtask 4 — Tyro: transport adapter + gating.** Implement `ILuaDbgpTransport` over
+- [x] **Subtask 4 — Tyro: transport adapter + gating.** Implement `ILuaDbgpTransport` over
   `TmnClientSocket`; add MiniSockets to `tyro.lpi`; wire behind `IsDebug`.
+  - Done 2026-12-11. New unit `src/tyrolib/TyroDebugger.pas` (registered in `tyro.lpi`):
+    `TTyrDbgpTransport` (ILuaDbgpTransport over `TmnClientSocket`, connects to
+    `127.0.0.1:9000`) and `TTyrDbgpSession` (the `ILuaDbgpPauseHandler` the hook calls on a
+    stop; serves the wire commands and the Lua-dependent ones through the miniLua layer).
+  - `TLuaScript` (TyroLua.pas) owns the session: `FDebugger` field, `DebuggerStart`/
+    `DebuggerStop`, `BeforeRun`/`AfterRun` overrides, `Destroy` cleanup. Gated on `IsDebug`;
+    a failed connect leaves the run untouched.
+  - `LuaDebugger.pas` opened up for the host: `ReadCommand`/`SendResponse`/`SendComplete`/
+    `SendStop`/`SendBreakpointId`/`Handle*` moved to public, plus `MaxDepth`/`MaxChildren`/
+    `MaxData`/`ShowHidden` properties. `LuaDebuggerHook.pas` gained `SourceFileName`
+    (breakpoint filenames matched by normalised path-suffix against `ar.source` OR the real
+    file, since Pluto names the chunk `@tyro_script`), `InitialPause`/`InInitialPause` (the
+    first stop serves the editor's init commands without announcing a `<stop>`), and a
+    borrowed (non-refcounted) `PauseHandler` pointer.
+  - **`ppDetach` no longer aborts the run** (root-caused): raising `luaL_error` on detach set
+    `FLastError`, so the engine reported `ssFailed` and exited 1. Detach now lets the script
+    run to completion; the session is torn down by `AfterRun -> DebuggerStop`.
+  - **Transport read fix:** `TTyrDbgpTransport.Read` uses the stream's own `FSocket.Read`
+    (the IRC-proven path) with `ReadBufferSize := 0`, so `ReadChunk` gets the actual available
+    bytes instead of blocking to fill a 1024-byte request.
+  - **`ReadChunk` pointer fix:** `FRecvBuf` is a managed string, so `NativeUInt(FRecvBuf)`
+    pointed at the string header, not the data; the append now uses `PAnsiChar(FRecvBuf)`.
+  - **`IsDebug` config fix** (TyroEngines.pas): the `-debug` switch wins over a `debug=` config
+    line (config can turn it on, never off). **`LoadFile` fix:** `RunScriptThread` now calls
+    `aScript.LoadFile(ScriptFile)` so the session reports the real file URI.
+  - **`TyroPhysics.pas` `DbgLn` helper:** guards `WriteLn` when stdout is closed in
+    headless/CLI runs (was raising `EInOutError: File not open`).
+  - Verified end-to-end with a test listener (`temp/dbgp_listener.lpr`, `temp/dbgp_test.lua`):
+    connect, attach, `breakpoint_set`+`run`, `stop`, `stack_get`, `context_get`,
+    `property_get/set/value`, `eval`, `detach` all served; `tyro -debug --exit` exits 0.
 - [ ] **Subtask 5 — Tyro: engine freeze + overlay + quit + status.** Freeze `TTyroMain` while
   stopped, draw a paused overlay, keep quit working, send `status="stopping"` on script end.
 - [ ] **Subtask 6 — Verify end-to-end with miniEdit.** Breakpoint/step/continue/watches/eval in a

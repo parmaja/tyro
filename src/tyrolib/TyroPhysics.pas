@@ -198,6 +198,16 @@ implementation
 uses
   TyroEngines;
 
+{ IsDebug diagnostics go to stdout, but the headless/CLI run has no stdout
+  open, and WriteLn would raise EInOutError. Write only when it is open. }
+procedure DbgLn(const S: string);
+begin
+  if not IsDebug then
+    Exit;
+  if TextRec(Output).mode <> fmClosed then
+    WriteLn(Output, S);
+end;
+
 { Chipmunk collision callbacks - executed on the main thread inside cpSpaceStep }
 
 function chipmunkBeginContact(arb: cpArbiter; space: cpSpace; userData: cpDataPointer): cpBool; cdecl;
@@ -890,8 +900,7 @@ begin
   Result := nil;
   if FSpace = nil then
     Exit;
-  if IsDebug then
-    WriteLn('DBG AddBody ' + IntToStr(Handle));
+  DbgLn('DBG AddBody ' + IntToStr(Handle));
   W := AState.Width;
   H := AState.Height;
   R := AState.Radius * AState.Scale;
@@ -1033,15 +1042,13 @@ begin
   //free()/clear() dig their joints out of the space before anything looks
   //at the bodies they hung on.
   ApplyJointRemovals;
-  if IsDebug then
-    WriteLn('DBG phase1-collect');
+  DbgLn('DBG phase1-collect');
   Dyn := TList<Integer>.Create;
   Keys := TList<Integer>.Create;
   try
     // 1) Current colliding sprite handles
     FSprites.GetCollideList(Colliders);
-    if IsDebug then
-      WriteLn('DBG phase1-done n=' + IntToStr(Length(Colliders)));
+    DbgLn('DBG phase1-done n=' + IntToStr(Length(Colliders)));
 
     // 2) Remove bodies for sprites that no longer collide
     for AHandle in FHandleToBody.Keys do
@@ -1061,19 +1068,16 @@ begin
     Keys.Clear;
 
     // 3) Add/rebuild/reconfigure bodies for colliding sprites
-    if IsDebug then
-      WriteLn('DBG phase2-remove n=' + IntToStr(Length(Colliders)));
+    DbgLn('DBG phase2-remove n=' + IntToStr(Length(Colliders)));
     for I := 0 to Length(Colliders) - 1 do
     begin
       AHandle := Colliders[I];
       if not FSprites.GetPhysicsState(AHandle, State) then
       begin
-        if IsDebug then
-          WriteLn('DBG phase2-badstate h=' + IntToStr(AHandle));
+        DbgLn('DBG phase2-badstate h=' + IntToStr(AHandle));
         Continue;
       end;
-      if IsDebug then
-        WriteLn('DBG phase2-state h=' + IntToStr(AHandle) + ' w=' + FloatToStr(State.Width) + ' r=' + FloatToStr(State.Radius));
+      DbgLn('DBG phase2-state h=' + IntToStr(AHandle) + ' w=' + FloatToStr(State.Width) + ' r=' + FloatToStr(State.Radius));
       if FApplied.TryGetValue(AHandle, Config) then
       begin
         if SameConfig(Config, State) then
@@ -1125,11 +1129,9 @@ begin
   //grid or transform moved since the last step is rebuilt here, so the
   //sprites step against the walls the picture shows.
   SyncTileMaps;
-  if IsDebug then
-    WriteLn('DBG preStep');
+  DbgLn('DBG preStep');
   cpSpaceStep(FSpace, ADt);
-  if IsDebug then
-    WriteLn('DBG postStep');
+  DbgLn('DBG postStep');
 
     // 6) write back dynamic bodies -> sprites
     for I := 0 to Dyn.Count - 1 do

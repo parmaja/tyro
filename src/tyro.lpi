@@ -152,6 +152,10 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
+        <Filename Value="tyrolib\TyroDebugger.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
         <Filename Value="tyrolib\TyroLua.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>

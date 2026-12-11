@@ -1,0 +1,446 @@
+unit TyroDebugger;
+{**
+ *  This file is part of the "Tyro"
+ *
+ * @license   MIT
+ *
+ * @author    Zaher Dirkey
+ *
+ *  Tyro host glue for the DBGp debugger that lives in miniLua (LuaDebugger,
+ *  LuaDebuggerHook, LuaDbgpVars). Tyro plays the DBGp client/debuggee role:
+ *  it connects to the editor's listener (miniEdit, port 9000) and answers
+ *  commands. This unit owns the two host-side pieces:
+ *
+ *  - TTyrDbgpTransport: ILuaDbgpTransport over a MiniSockets TCP client, so
+ *    the transport-agnostic client never sees a socket.
+ *  - TTyrDbgpSession: the pause handler the hook calls on a stop. It serves
+ *    the wire commands (feature_set, breakpoint_set/remove, run/step/stop/
+ *    detach) and the Lua-dependent ones (stack_get, context_get,
+ *    property_get/set/value, eval) through the miniLua layer.
+ *
+ *  TTyrDbgpSession is created by TLuaScript (TyroLua) when IsDebug is on;
+ *  nothing here references the engine, so the unit stays reusable.
+ *}
+
+{$mode delphi}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils,
+  LuaAPI, LuaDebugger, LuaDebuggerHook, LuaDbgpVars,
+  mnStreams, mnSockets, mnClients, WinSock2;
+
+const
+  { miniEdit listens here; the editor side is the server, Tyro the client. }
+  cDbgpDefaultPort = 9000;
+  { A blocking read waits this long for the next editor command. The editor
+    may sit idle between runs, so a timeout is normal: the read returns 0 and
+    the session keeps serving. }
+  cDbgpReadTimeoutMs = 15000;
+
+type
+
+  { ILuaDbgpTransport over a MiniSockets TCP client. Connect opens the
+    socket; Read/Write are blocking with a timeout; Close disconnects. }
+
+  TTyrDbgpTransport = class(TInterfacedObject, ILuaDbgpTransport)
+  private
+    FSocket: TmnClientSocket;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Connect(const AHost: string; APort: Integer): Boolean;
+    function Read(var ABuffer; ACount: Integer): Integer;
+    function Write(const ABuffer; ACount: Integer): Integer;
+    function Close: Boolean;
+    function IsConnected: Boolean;
+  end;
+
+  { The pause handler behind the hook. Created by the script when IsDebug is
+    on; owns the client and the hook, borrows neither. Every stop re-enters
+    Pause: it reads one editor command, serves it and returns its verdict. }
+
+  TTyrDbgpSession = class(TInterfacedObject, ILuaDbgpPauseHandler)
+  private
+    FTransport: TTyrDbgpTransport;
+    FDebugger: TLuaDebugger;
+    FHook: TLuaDbgpHook;
+    FFileName: string;
+    { True once the current stop has been announced with a <stop> notification,
+      so the pause loop does not re-announce it on every served command. }
+    FStopAnnounced: Boolean;
+    function Limits: TLuaDbgpVarLimits;
+    function ServeBreakpointSet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeBreakpointRemove(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeRun(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeStep(const ACmd: TLuaDbgpCommand; AKind: TLuaDbgpStepKind): TLuaDbgpPauseVerdict;
+    function ServeStop(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeDetach(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeStackGet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeContextGet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServePropertyGet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServePropertySet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServePropertyValue(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeEval(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+    function ServeCommand(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+  public
+    constructor Create(AFileName: string; AState: Plua_State);
+    destructor Destroy; override;
+    { Connect and send the init packet. False when the editor is not listening. }
+    function Connect(const AHost: string; APort: Integer): Boolean;
+    { Installs the hook dispatcher on the state and starts serving stops. }
+    procedure Attach;
+    { Restores the previous hook and closes the socket. }
+    procedure Detach;
+    { The hook; the host clears its PauseHandler before freeing the session so
+      the interface refcount drops to the single owning reference. }
+    property Hook: TLuaDbgpHook read FHook;
+    procedure Pause(AContext: Pointer; const ALocation: TLuaDbgpLocation;
+      out AVerdict: TLuaDbgpPauseVerdict);
+  end;
+
+implementation
+
+{ TTyrDbgpTransport }
+
+constructor TTyrDbgpTransport.Create;
+begin
+  inherited Create;
+  FSocket := nil;
+end;
+
+destructor TTyrDbgpTransport.Destroy;
+begin
+  if FSocket <> nil then
+  begin
+    FSocket.Free;
+    FSocket := nil;
+  end;
+  inherited Destroy;
+end;
+
+function TTyrDbgpTransport.Connect(const AHost: string; APort: Integer): Boolean;
+begin
+  Result := False;
+  if FSocket <> nil then
+  begin
+    FSocket.Free;
+    FSocket := nil;
+  end;
+  FSocket := TmnClientSocket.Create(AHost, IntToStr(APort), []);
+  FSocket.ReadTimeout := cDbgpReadTimeoutMs;
+  { Disable the stream's read buffer. The buffered TmnReadWriteBuffer.Read loops
+    until it has filled the whole requested count, so a 1024-byte request blocks
+    for the full read timeout after the first short NULL-terminated command
+    arrives. With Size = 0 the stream calls DoRead once and returns the bytes
+    recv actually handed back, which is what ReadChunk's NULL framing needs. }
+  FSocket.ReadBufferSize := 0;
+  try
+    FSocket.Connect;
+    Result := FSocket.Connected;
+  except
+    on E: Exception do
+    begin
+      FSocket.Free;
+      FSocket := nil;
+      Result := False;
+    end;
+  end;
+end;
+
+{ Read goes through the stream's own Read (the same path IRC/Radio clients
+  use), which layers a read buffer over the socket and fills it via DoRead.
+  ReadChunk scans the returned bytes for the NULL terminator and keeps any
+  over-read remainder in its own buffer, so a short NULL-terminated command
+  is framed correctly no matter how many bytes the stream hands back. }
+function TTyrDbgpTransport.Read(var ABuffer; ACount: Integer): Integer;
+var
+  Local: array[0..1023] of Byte;
+  R: Integer;
+begin
+  if (FSocket = nil) or (not FSocket.Connected) then
+    Exit(0);
+  FillChar(Local, SizeOf(Local), 0);
+  R := FSocket.Read(Local, SizeOf(Local));
+  if R <= 0 then
+    Exit(0);
+  Move(Local, ABuffer, R);
+  Result := R;
+end;
+
+function TTyrDbgpTransport.Write(const ABuffer; ACount: Integer): Integer;
+begin
+  if (FSocket = nil) or (not FSocket.Connected) then
+    Exit(0);
+  Result := FSocket.Write(ABuffer, ACount);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function TTyrDbgpTransport.Close: Boolean;
+begin
+  Result := True;
+  if FSocket <> nil then
+  begin
+    FSocket.Disconnect;
+    Result := True;
+  end;
+end;
+
+function TTyrDbgpTransport.IsConnected: Boolean;
+begin
+  Result := (FSocket <> nil) and FSocket.Connected;
+end;
+
+{ TTyrDbgpSession }
+
+constructor TTyrDbgpSession.Create(AFileName: string; AState: Plua_State);
+begin
+  inherited Create;
+  FFileName := AFileName;
+  FStopAnnounced := False;
+  FTransport := TTyrDbgpTransport.Create;
+  FDebugger := TLuaDebugger.Create(FTransport);
+  FHook := TLuaDbgpHook.Create(AState);
+  { Breakpoint filenames arrive as paths/URIs; the chunk name is '@tyro_script',
+    so give the hook the real file to match against. }
+  FHook.SourceFileName := AFileName;
+  FHook.PauseHandler := Self;
+  FHook.Context := Self;
+end;
+
+destructor TTyrDbgpSession.Destroy;
+begin
+  if FHook <> nil then
+  begin
+    FHook.Detach;
+    FHook.Free;
+  end;
+  FDebugger.Free;
+  { The transport is owned by TLuaDebugger.FTransport (an interface field):
+    freeing the debugger released it. Do not free it again here. }
+  inherited Destroy;
+end;
+
+function TTyrDbgpSession.Connect(const AHost: string; APort: Integer): Boolean;
+begin
+  Result := FDebugger.ConnectAndInit(AHost, APort, FFileName);
+end;
+
+procedure TTyrDbgpSession.Attach;
+begin
+  FHook.Attach;
+end;
+
+procedure TTyrDbgpSession.Detach;
+begin
+  FHook.Detach;
+  if FTransport <> nil then
+    FTransport.Close;
+end;
+
+function TTyrDbgpSession.Limits: TLuaDbgpVarLimits;
+begin
+  Result.MaxDepth := FDebugger.MaxDepth;
+  Result.MaxChildren := FDebugger.MaxChildren;
+  Result.MaxData := FDebugger.MaxData;
+  Result.ShowHidden := FDebugger.ShowHidden;
+end;
+
+function TTyrDbgpSession.ServeBreakpointSet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+var
+  SFile, SLine, SType: string;
+  Line: Integer;
+  Id: Integer;
+begin
+  { The editor sends -t type -f file -l line; only file breakpoints matter. }
+  ACmd.GetOption('t', SType);
+  ACmd.GetOption('f', SFile);
+  ACmd.GetOption('l', SLine);
+  Line := StrToIntDef(SLine, -1);
+  if (SType = '') or SameText(SType, 'line') then
+  begin
+    Id := FHook.AddBreakpoint(SFile, Line);
+    FDebugger.SendBreakpointId(ACmd, Id);
+  end
+  else
+    FDebugger.SendComplete(ACmd.Name, IntToStr(ACmd.TransactionId));
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServeBreakpointRemove(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+var
+  SId: string;
+  Id: Integer;
+begin
+  ACmd.GetOption('d', SId);
+  Id := StrToIntDef(SId, -1);
+  FHook.RemoveBreakpoint(Id);
+  FDebugger.SendComplete(ACmd.Name, IntToStr(ACmd.TransactionId));
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServeRun(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  FDebugger.SendComplete(ACmd.Name, IntToStr(ACmd.TransactionId));
+  Result := ppRun;
+end;
+
+function TTyrDbgpSession.ServeStep(const ACmd: TLuaDbgpCommand;
+  AKind: TLuaDbgpStepKind): TLuaDbgpPauseVerdict;
+begin
+  FDebugger.SendComplete(ACmd.Name, IntToStr(ACmd.TransactionId));
+  case AKind of
+    skInto: Result := ppStepInto;
+    skOver: Result := ppStepOver;
+    skOut:  Result := ppStepOut;
+  else
+    Result := ppRun;
+  end;
+end;
+
+function TTyrDbgpSession.ServeStop(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), 'stopping', '', '');
+  Result := ppStop;
+end;
+
+function TTyrDbgpSession.ServeDetach(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), 'stopping', '', '');
+  Result := ppDetach;
+end;
+
+function TTyrDbgpSession.ServeStackGet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '',
+    FHook.BuildStackXml);
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServeContextGet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '',
+    LuaDbgpContextGet(FHook.State, FHook.CurrentFrame, Limits));
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServePropertyGet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+var
+  SName: string;
+begin
+  ACmd.GetOption('n', SName);
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '',
+    LuaDbgpPropertyGet(FHook.State, FHook.CurrentFrame, SName, Limits));
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServePropertySet(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  { The payload is "name=expr"; the vars layer splits, evaluates and assigns. }
+  LuaDbgpPropertySet(FHook.State, FHook.CurrentFrame, ACmd.Data, Limits);
+  FDebugger.SendComplete(ACmd.Name, IntToStr(ACmd.TransactionId));
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServePropertyValue(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+var
+  SName, SValue: string;
+begin
+  ACmd.GetOption('n', SName);
+  SValue := LuaDbgpPropertyGet(FHook.State, FHook.CurrentFrame, SName, Limits);
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '', SValue);
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServeEval(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  { ACmd.Data carries "echo <expr>"; LuaDbgpEval strips the echo prefix. }
+  FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), '', '',
+    LuaDbgpEval(FHook.State, ACmd.Data, Limits));
+  Result := ppResume;
+end;
+
+function TTyrDbgpSession.ServeCommand(const ACmd: TLuaDbgpCommand): TLuaDbgpPauseVerdict;
+begin
+  Result := ppResume;
+  if SameText(ACmd.Name, 'feature_set') then
+    FDebugger.HandleFeatureSet(ACmd)
+  else if SameText(ACmd.Name, 'feature_get') then
+    FDebugger.HandleFeatureGet(ACmd)
+  else if SameText(ACmd.Name, 'breakpoint_set') then
+    Result := ServeBreakpointSet(ACmd)
+  else if SameText(ACmd.Name, 'breakpoint_remove') then
+    Result := ServeBreakpointRemove(ACmd)
+  else if SameText(ACmd.Name, 'run') then
+    Result := ServeRun(ACmd)
+  else if SameText(ACmd.Name, 'step_into') then
+    Result := ServeStep(ACmd, skInto)
+  else if SameText(ACmd.Name, 'step_over') then
+    Result := ServeStep(ACmd, skOver)
+  else if SameText(ACmd.Name, 'step_out') then
+    Result := ServeStep(ACmd, skOut)
+  else if SameText(ACmd.Name, 'stop') then
+    Result := ServeStop(ACmd)
+  else if SameText(ACmd.Name, 'detach') then
+    Result := ServeDetach(ACmd)
+  else if SameText(ACmd.Name, 'stack_get') then
+    Result := ServeStackGet(ACmd)
+  else if SameText(ACmd.Name, 'context_get') then
+    Result := ServeContextGet(ACmd)
+  else if SameText(ACmd.Name, 'property_get') then
+    Result := ServePropertyGet(ACmd)
+  else if SameText(ACmd.Name, 'property_set') then
+    Result := ServePropertySet(ACmd)
+  else if SameText(ACmd.Name, 'property_value') then
+    Result := ServePropertyValue(ACmd)
+  else if SameText(ACmd.Name, 'eval') then
+    Result := ServeEval(ACmd)
+  else
+  begin
+    FDebugger.SendResponse(ACmd.Name, IntToStr(ACmd.TransactionId), 'error', '', '');
+    Result := ppResume;
+  end;
+end;
+
+procedure TTyrDbgpSession.Pause(AContext: Pointer;
+  const ALocation: TLuaDbgpLocation; out AVerdict: TLuaDbgpPauseVerdict);
+var
+  Cmd: TLuaDbgpCommand;
+  Reason: string;
+begin
+  AVerdict := ppResume;
+  //AContext/ALocation are unused: the hook already resolved the frame into
+  //FHook.CurrentFrame, and the session is its own context.
+  { Announce this stop to the editor exactly once. The hook fires Pause again
+    for every command served at the same stop, so the flag keeps the <stop>
+    notification from repeating. The initial pause only lets the editor send
+    its init commands (feature_set, breakpoint_set, run), so it is not a stop
+    and is not announced. }
+  if (not FStopAnnounced) and (not FHook.InInitialPause) then
+  begin
+    Reason := 'breakpoint';
+    FDebugger.SendStop(Reason, FFileName, ALocation.Line);
+    FStopAnnounced := True;
+  end;
+  { Read one editor command and serve it. A read that yields nothing (editor
+    idle or socket closed) keeps the stop served until a command arrives. }
+  while FDebugger.ReadCommand(Cmd) do
+  begin
+    try
+      AVerdict := ServeCommand(Cmd);
+    finally
+      Cmd.Free;
+    end;
+    if AVerdict <> ppResume then
+      Exit;
+    { Served a command and staying stopped: the next stop is a new one, so
+      allow it to be announced again. }
+    FStopAnnounced := False;
+  end;
+  { Transport closed while stopped: let the script run on unimpeded. }
+  AVerdict := ppRun;
+end;
+
+end.

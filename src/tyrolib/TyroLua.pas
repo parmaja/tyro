@@ -21,12 +21,12 @@ interface
 
 uses
   Classes, SysUtils, Types, Generics.Collections,
-  LuaClasses,
+  LuaClasses, LuaDebugger, LuaDebuggerHook, LuaDbgpVars,
   RayLib, RayClasses, //remove it
   chipmunk, //cpVect for the joint anchors
   mnUtils, mnLogs, mnClasses, mnDON,
   TyroScripts, TyroSounds, TyroClasses, Melodies, TyroSprites, TyroTiles, TyroModels, TyroParticles, TyroPhysics, TyroParallax,
-  TyroControls, TyroEngines, TyroInput,
+  TyroControls, TyroEngines, TyroInput, TyroDebugger,
   TyroRadio, TyroSpectrum;
 
 type
@@ -1001,6 +1001,9 @@ type
     //this exact chunk, so a syntax error is reported before the thread starts;
     //the chunk is unloaded after the run (or in Destroy).
     FCompiledRef: TLuaChunk;
+    //DBGp session, created when IsDebug is on. Owns the transport, the client
+    //and the hook; nil otherwise. See TyroDebugger.
+    FDebugger: TTyrDbgpSession;
   protected
     Lua: TLua;
 
@@ -1090,6 +1093,12 @@ type
     procedure PumpInputs;
     procedure DoError(S: string);
     procedure Run; override;
+    procedure BeforeRun; override;
+    procedure AfterRun; override;
+    //DBGp session lifecycle (IsDebug only): connect to the editor listener and
+    //install the hook before the worker runs, tear it down after.
+    procedure DebuggerStart;
+    procedure DebuggerStop;
     //Look up the global AName and pcall it on the main thread. AArgs arguments
     //must already be on the stack (they are consumed); an absent or non-function
     //global just drains the stack and is ignored. Errors are reported via DoError.
@@ -2649,6 +2658,7 @@ var
   i: integer;
 begin
   inherited;
+  FDebugger := nil;
   Lua.Init;
   Lua.State.RegisterGlobal('version', TyroVersion);
   PushArgsGlobal(Lua.State);
@@ -3179,6 +3189,9 @@ destructor TLuaScript.Destroy;
 var
   aFile: TLuaFile;
 begin
+  //DBGp session goes before the state closes: its hook must be restored while
+  //the Lua state is still alive.
+  DebuggerStop;
   //The compiled top-level chunk is owned by this state: release its registry
   //slot before the state closes (Prepare normally releases it after Run).
   if Lua.State <> nil then
@@ -3333,6 +3346,20 @@ begin
   Result := (Lua.State <> nil) and Lua.State.FunctionExists('init');
 end;
 
+//DBGp: start the session before the worker runs (BeforeRun), tear it down
+//after (AfterRun). Both are no-ops unless IsDebug is on.
+procedure TLuaScript.BeforeRun;
+begin
+  inherited;
+  DebuggerStart;
+end;
+
+procedure TLuaScript.AfterRun;
+begin
+  DebuggerStop;
+  inherited;
+end;
+
 //Run init() on the main thread. The engine switched the world off first, so
 //anything init draws is hidden and the script owns the loading splash; it turns
 //world.enable back on when its first playable frame is ready.
@@ -3351,6 +3378,37 @@ begin
       Stop;
     end;
   end;
+end;
+
+//DBGp: connect to the editor listener and install the hook dispatcher. Called
+//from BeforeRun, before the worker thread exists, so the hook is live when the
+//chunk starts. IsDebug gates the whole path; a failed connect leaves the run
+//untouched (no hook, no socket).
+procedure TLuaScript.DebuggerStart;
+begin
+  if not IsDebug then
+    Exit;
+  FDebugger := TTyrDbgpSession.Create(FileName, Lua.State);
+  if FDebugger.Connect('127.0.0.1', cDbgpDefaultPort) then
+    FDebugger.Attach
+  else
+  begin
+    FDebugger.Free;
+    FDebugger := nil;
+  end;
+end;
+
+//DBGp: tear the session down. Restores the previous hook and closes the
+//socket; safe to call when no session was started.
+procedure TLuaScript.DebuggerStop;
+begin
+  if FDebugger = nil then
+    Exit;
+  FDebugger.Detach;
+  { The hook borrows the session (no interface ref), so the session's single
+    owning reference is the FDebugger field; Free releases it cleanly. }
+  FDebugger.Free;
+  FDebugger := nil;
 end;
 
 procedure TLuaScript.Run;
