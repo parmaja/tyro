@@ -256,6 +256,40 @@ function M.generate(seed, C)
            seg[i], curv[i]
   end
 
+  -- 7. decor scatter: solid pieces (trees/rocks/signs) carry a §3.7
+  --    collider {s, u, r, kind}; grass tufts are visual only. Nothing
+  --    lands within RIVER_CLEAR of the river centre arc position (the
+  --    Phase 6 water band extends across the grass there).
+  local road_half = C.ROAD_HALF or 115
+  local river_clear = C.RIVER_CLEAR or 140
+  local decor, tufts = {}, {}
+  local function scatter_into(list, count, kind, umin, umax, radius)
+    for _ = 1, count do
+      local s = rng(0, math.floor(L - 1))
+      local dd = math.abs(s - river_s)
+      if dd > L / 2 then dd = L - dd end
+      if dd >= river_clear then
+        local side = rng(0, 1) == 0 and -1 or 1
+        local u = side * (road_half + umin + rng(0, umax - umin))
+        local cxp, cyp, h = T.at(s)
+        local rx, ry = -math.sin(h), math.cos(h)
+        list[#list + 1] = {
+          s = s, u = u, kind = kind, r = radius,
+          x = cxp + rx * u, y = cyp + ry * u,
+        }
+      end
+    end
+  end
+  scatter_into(decor, C.TREE_COUNT or 90, "tree", 45, 500, C.TREE_R or 16)
+  scatter_into(decor, C.ROCK_COUNT or 35, "rock", 30, 380, C.ROCK_R or 20)
+  scatter_into(decor, C.SIGN_COUNT or 12, "sign", 18, 45, C.SIGN_R or 9)
+  scatter_into(tufts, C.TUFT_COUNT or 260, "tuft", 8, 420, 0)
+  local function by_s(a, b) return a.s < b.s end
+  table.sort(decor, by_s)
+  table.sort(tufts, by_s)
+  T.decor = decor
+  T.tufts = tufts
+
   return T
 end
 

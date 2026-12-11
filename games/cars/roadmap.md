@@ -537,13 +537,13 @@ Register the game for export when it runs (Phase 1):
 
 ### Phase 3 — Rotating-world road renderer (1 session)
 
-- [ ] `to_screen` transform + sign-convention assertions (§3.2) in
+- [x] `to_screen` transform + sign-convention assertions (§3.2) in
       `cars_render.tyro`; culling window `[s-260, s+760]`.
-- [ ] Road ribbon quads, red/white kerbs, centre dashes, chequered start
+- [x] Road ribbon quads, red/white kerbs, centre dashes, chequered start
       line, grass with scattered tufts; auto-drive stub (constant speed,
       `u` easing to centre) so the world demonstrably rotates through
       corners while the car stays nose-up at the anchor.
-- [ ] Decor pool: trees/rocks/signs as sprites placed at generation
+- [x] Decor pool: trees/rocks/signs as sprites placed at generation
       (`sprites.blob`/`puff` stacks, `jet2026` pattern), repositioned
       per frame, hidden outside the window. Every *solid* piece also
       registers its collider `{s, u, r, kind}` with `cars_track` (§3.7)
@@ -555,6 +555,13 @@ Register the game for export when it runs (Phase 1):
   `cars_car` headlessly later — for now a `drive` debug word) passes a
   full lap without the ribbon ever flipping or tearing at the heading
   seam. Draw cost noted (segments/frame).
+  ✅ Done: `temp/probe_render.tyro` ALL PASS (ahead-above/behind-below/
+  right-is-right over the full lap, auto-drive lap no NaN/tear, 129
+  solid colliders off-road); seed-42 `spot straight|hairpin|crest`
+  screenshots all correct (crest lands on the start chequer). Ribbon
+  cost: 102 segments × (road+2 kerb quads) ≈ 612 triangles + lines.
+  Trap hit: multi-return assignment from one `tr.su()` call left the
+  right edge nil — caught by screenshot ERROR banner, fixed.
 
 ### Phase 4 — Driving physics + the time trial (1–2 sessions)
 

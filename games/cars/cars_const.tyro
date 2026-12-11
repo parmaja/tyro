@@ -44,4 +44,27 @@ C.HILL_SLOPE_MAX = 0.09          -- steepest allowed |dh/ds|
 C.FLATTEN_HALF = 500             -- elevation flattened within this of river centre
 C.FLATTEN_EDGE = 250             -- blend width at the flatten boundary (wide = no slope spike)
 
+-- Road geometry (Phase 3 renderer; ROAD_HALF also drives Phase 4 physics)
+C.ROAD_HALF = 115                -- asphalt half-width (px from centreline)
+C.KERB_W = 14                    -- red/white kerb strip width outside asphalt
+C.KERB_PERIOD = 24               -- kerb colour alternation period along s
+C.DASH_PERIOD = 80               -- centre dash period along s
+C.DASH_LEN = 36                  -- centre dash length
+C.RENDER_STEP = 10               -- ribbon sample step (px of arc)
+C.VIEW_BACK = 260                -- ribbon drawn this far behind the car
+C.VIEW_AHEAD = 760               -- ...and this far ahead
+
+-- Auto-drive stub (Phase 3; replaced by real physics in Phase 4)
+C.STUB_CRUISE = 170              -- px/s the stub settles to with no pedal input
+
+-- Decor scatter (Phase 3; solids carry §3.7 colliders, tufts are visual only)
+C.TREE_COUNT = 90
+C.ROCK_COUNT = 35
+C.SIGN_COUNT = 12
+C.TUFT_COUNT = 260
+C.RIVER_CLEAR = 140              -- no decor within this arc distance of river centre
+C.TREE_R = 16                    -- collider radii (px)
+C.ROCK_R = 20
+C.SIGN_R = 9
+
 return C

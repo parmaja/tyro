@@ -1,0 +1,229 @@
+-- cars_render.tyro -- the rotating-world transform + road/decor drawing.
+--
+-- The design core (roadmap §3.2): the player car stays fixed at a
+-- screen anchor pointing up; the WORLD rotates by -heading around it.
+-- Everything (road ribbon, kerbs, tufts, decor sprites) goes through
+-- the one transform built by M.transform -- nothing else in the game
+-- does its own rotation maths.
+--
+-- Coordinate convention (canvas Y-down, headings from atan2 in the
+-- same space): fwd = (cos h, sin h); right = (-sin h, cos h) is fwd
+-- turned 90 deg clockwise AS SEEN ON SCREEN (heading up (0,-1) turns
+-- to right (1,0)). ahead point -> screen up, right point -> screen
+-- right. temp/probe_render.tyro asserts exactly this.
+
+local M = {}
+
+-- M.transform(T, s, u, ax, ay) -> tr
+--   tr.px(wx, wy)        world point -> screen point
+--   tr.su(s, u)          track-space point -> screen point
+--   tr.carx/cary, tr.fx/fy (fwd), tr.rx/ry (right), tr.ax/ay
+function M.transform(T, s, u, ax, ay)
+  local cx, cy, h = T.at(s)
+  local fx, fy = math.cos(h), math.sin(h)
+  local rx, ry = -fy, fx
+  local carx, cary = cx + rx * u, cy + ry * u
+  local tr = { carx = carx, cary = cary, fx = fx, fy = fy, rx = rx, ry = ry,
+               ax = ax, ay = ay, head = h, s = s, u = u }
+  function tr.px(wx, wy)
+    local dx, dy = wx - carx, wy - cary
+    local ahead = dx * fx + dy * fy
+    local side = dx * rx + dy * ry
+    return ax + side, ay - ahead
+  end
+  function tr.su(ss, uu)
+    local x, y, hh = T.at(ss)
+    return tr.px(x - math.sin(hh) * uu, y + math.cos(hh) * uu)
+  end
+  return tr
+end
+
+-- ---- canvas helpers ----------------------------------------------------
+local function quad(x1, y1, x2, y2, x3, y3, x4, y4, col, W, H)
+  -- skip triangles fully outside an expanded viewport
+  local mx = math.min(x1, x2, x3, x4)
+  local Mx = math.max(x1, x2, x3, x4)
+  local my = math.min(y1, y2, y3, y4)
+  local My = math.max(y1, y2, y3, y4)
+  if Mx < -120 or mx > W + 120 or My < -120 or my > H + 120 then return end
+  canvas.color = col
+  canvas.triangle(x1, y1, x2, y2, x3, y3, true)
+  canvas.triangle(x1, y1, x3, y3, x4, y4, true)
+end
+
+local ASPHALT = 0xFF4A4A4A
+local GRASS_DARK = 0xFF2E7D32
+
+-- M.draw_road(T, C, tr): grass, tufts, asphalt ribbon, kerbs, edge
+-- lines, centre dashes, chequered start line. Canvas layer only --
+-- decor sprites and the car model draw above it.
+function M.draw_road(T, C, tr)
+  local W, H = C.W, C.H
+  local half = C.ROAD_HALF
+  local kerb = C.KERB_W
+
+  canvas.color = colors.green
+  canvas.rectangle(0, 0, W, H, true)
+
+  -- grass tufts (visual only; projected dots, culled to the screen)
+  canvas.color = GRASS_DARK
+  for i = 1, #T.tufts do
+    local t = T.tufts[i]
+    local sx, sy = tr.px(t.x, t.y)
+    if sx >= -6 and sx <= W + 6 and sy >= -6 and sy <= H + 6 then
+      canvas.circle(sx, sy, 3, true)
+    end
+  end
+
+  local s0 = tr.s - C.VIEW_BACK
+  local s1 = tr.s + C.VIEW_AHEAD
+  local step = C.RENDER_STEP
+
+  local pLx, pLy = tr.su(s0, -half)
+  local pRx, pRy = tr.su(s0, half)
+  local pKLx, pKLy = tr.su(s0, -(half + kerb))
+  local pKRx, pKRy = tr.su(s0, half + kerb)
+  local pLtx, pLty = tr.su(s0, -(half - 5))
+  local pRtx, pRty = tr.su(s0, half - 5)
+  local pCx, pCy = tr.su(s0, 0)
+
+  for s = s0 + step, s1, step do
+    local Lx, Ly = tr.su(s, -half)
+    local Rx, Ry = tr.su(s, half)
+    local KLx, KLy = tr.su(s, -(half + kerb))
+    local KRx, KRy = tr.su(s, half + kerb)
+    local Ltx, Lty = tr.su(s, -(half - 5))
+    local Rtx, Rty = tr.su(s, half - 5)
+    local Cx2, Cy2 = tr.su(s, 0)
+
+    quad(pLx, pLy, pRx, pRy, Rx, Ry, Lx, Ly, ASPHALT, W, H)
+
+    local bucket = math.floor((s - step / 2) / C.KERB_PERIOD) % 2
+    local kcol = bucket == 0 and colors.red or colors.white
+    quad(pKLx, pKLy, pLx, pLy, Lx, Ly, KLx, KLy, kcol, W, H)
+    quad(pRx, pRy, pKRx, pKRy, KRx, KRy, Rx, Ry, kcol, W, H)
+
+    canvas.color = colors.white
+    canvas.line(pLtx, pLty, Ltx, Lty, 2)
+    canvas.line(pRtx, pRty, Rtx, Rty, 2)
+
+    local ph = (s - step) % C.DASH_PERIOD
+    if ph < C.DASH_LEN then
+      canvas.color = colors.yellow
+      canvas.line(pCx, pCy, Cx2, Cy2, 4)
+    end
+
+    pLx, pLy, pRx, pRy = Lx, Ly, Rx, Ry
+    pKLx, pKLy, pKRx, pKRy = KLx, KLy, KRx, KRy
+    pLtx, pLty, pRtx, pRty = Ltx, Lty, Rtx, Rty
+    pCx, pCy = Cx2, Cy2
+  end
+
+  -- chequered start line across the road at s = 0 (16 px band)
+  local cells = 8
+  for k = 0, cells - 1 do
+    local u0 = -half + (2 * half) * k / cells
+    local u1 = -half + (2 * half) * (k + 1) / cells
+    local col = (k % 2 == 0) and colors.black or colors.white
+    local ax1, ay1 = tr.su(-8, u0)
+    local bx1, by1 = tr.su(-8, u1)
+    local cx1, cy1 = tr.su(8, u1)
+    local dx1, dy1 = tr.su(8, u0)
+    quad(ax1, ay1, bx1, by1, cx1, cy1, dx1, dy1, col, W, H)
+  end
+end
+
+-- ---- decor sprites -----------------------------------------------------
+-- One batched pool per visual role, created once at boot (never per
+-- frame). handle maps decor entries (in T.decor order, per kind) to
+-- their sprites; placement hides anything outside the viewport.
+local DECOR_LAYER = -5
+
+function M.make_decor(T)
+  local trees, rocks, signs = {}, {}, {}
+  for i = 1, #T.decor do
+    local d = T.decor[i]
+    if d.kind == "tree" then trees[#trees + 1] = d
+    elseif d.kind == "rock" then rocks[#rocks + 1] = d
+    elseif d.kind == "sign" then signs[#signs + 1] = d end
+  end
+  local h = { trees = {}, rocks = {}, signs = {} }
+  local function batch(prefix, tex, list)
+    if #list == 0 then return {} end
+    local t = tex(prefix, 96, #list)
+    for i = 1, #list do
+      t[i].layer = DECOR_LAYER
+      t[i].visible = false
+    end
+    return t
+  end
+  local trunks = batch("tree_trunk", sprites.blob, trees)
+  local canopies = batch("tree_can", sprites.blob, trees)
+  local highlights = batch("tree_hi", sprites.puff, trees)
+  for i = 1, #trees do trunks[i].tint = 0xFF6D4C41 end       -- brown
+  for i = 1, #trees do canopies[i].tint = 0xFF2E7D32 end     -- leaf green
+  for i = 1, #trees do
+    highlights[i].tint = 0xFF81C784                          -- sunlit top
+    highlights[i].alpha = 130
+  end
+  for i = 1, #trees do
+    h.trees[i] = { trunk = trunks[i], canopy = canopies[i], hi = highlights[i] }
+  end
+  local rock_spr = batch("rock", sprites.blob, rocks)
+  for i = 1, #rocks do rock_spr[i].tint = 0xFF9E9E9E end
+  for i = 1, #rocks do h.rocks[i] = rock_spr[i] end
+  local sign_spr = batch("sign", sprites.blob, signs)
+  for i = 1, #signs do sign_spr[i].tint = colors.gold end
+  for i = 1, #signs do h.signs[i] = sign_spr[i] end
+  h.counts = { tree = 0, rock = 0, sign = 0 }
+  return h
+end
+
+local function show_at(spr, x, y, scale)
+  spr.visible = true
+  spr.x = x
+  spr.y = y
+  spr.scale = scale
+end
+
+-- Reposition/hide the whole pool through tr. Called every frame from
+-- update() (sprites are engine-drawn; we only set nodes).
+function M.place_decor(T, tr, h, W, H)
+  h.counts.tree, h.counts.rock, h.counts.sign = 0, 0, 0
+  for i = 1, #T.decor do
+    local d = T.decor[i]
+    local sx, sy = tr.px(d.x, d.y)
+    local on = sx >= -90 and sx <= W + 90 and sy >= -90 and sy <= H + 90
+    if d.kind == "tree" then
+      h.counts.tree = h.counts.tree + 1
+      local set = h.trees[h.counts.tree]
+      if set then
+        set.trunk.visible = on
+        set.canopy.visible = on
+        set.hi.visible = on
+        if on then
+          local r = 26 + (d.r or 16)
+          show_at(set.trunk, sx, sy + r * 0.55, (r * 0.8) / 96)
+          show_at(set.canopy, sx, sy - r * 0.25, (r * 2.4) / 96)
+          show_at(set.hi, sx - r * 0.35, sy - r * 0.55, (r * 1.2) / 96)
+        end
+      end
+    elseif d.kind == "rock" then
+      h.counts.rock = h.counts.rock + 1
+      local spr = h.rocks[h.counts.rock]
+      if spr then
+        spr.visible = on
+        if on then show_at(spr, sx, sy, ((d.r or 20) * 2.2) / 96) end
+      end
+    elseif d.kind == "sign" then
+      h.counts.sign = h.counts.sign + 1
+      local spr = h.signs[h.counts.sign]
+      if spr then
+        spr.visible = on
+        if on then show_at(spr, sx, sy - 8, 20 / 96) end
+      end
+    end
+  end
+end
+
+return M

@@ -20,6 +20,7 @@
 
 local C = require("cars_const")
 local Track = require("cars_track")
+local Render = require("cars_render")
 
 window.show(C.W, C.H)
 window.fps = C.FPS
@@ -32,19 +33,22 @@ local paused = false
 local boot = C.BOOT_TIME
 local autostart = false
 local seed = (millis() % 100000) + 1
+local spot = nil                 -- debug: straight|hairpin|crest (screenshots)
 for i = 1, #args do
   if args[i] == "autostart" then autostart = true end
   if args[i] == "seed" and tonumber(args[i + 1]) then
     seed = math.floor(tonumber(args[i + 1]))
   end
+  if args[i] == "spot" and args[i + 1] then spot = args[i + 1] end
 end
 local track = nil                -- generated circuit (cars_track, Phase 2)
+local decor_sprites = nil        -- pooled decor sprites (cars_render)
 
 local car = nil                  -- the 3D player car (models object)
 local car_sized = false
-local stub_u = 0                 -- Phase 1 throwaway lateral offset (px)
-local stub_v = 0                 -- Phase 1 throwaway speed (px/s)
-local stub_dist = 0              -- Phase 1 throwaway scroll distance
+local stub_s = 0                 -- Phase 3 auto-drive arc position (px)
+local stub_u = 0                 -- Phase 3 lateral offset, eases to centre
+local stub_v = C.STUB_CRUISE     -- Phase 3 auto-drive speed (px/s)
 
 -- ---- helpers ----------------------------------------------------------
 local function center_text(s, y, col)
@@ -67,6 +71,20 @@ end
 
 local function boot_world()
   track = Track.generate(seed, C)
+  decor_sprites = Render.make_decor(track)
+  if spot then
+    if spot == "straight" then
+      stub_s = (track.river_s - 700) % track.L
+    elseif spot == "hairpin" or spot == "crest" then
+      local best_v, best_s = -1, 0
+      for i = 1, track.n do
+        local v = spot == "hairpin" and math.abs(track.curv[i])
+          or track.h_at(track.cum[i])
+        if v > best_v then best_v, best_s = v, track.cum[i] end
+      end
+      stub_s = best_s
+    end
+  end
   car = models.new("player_car")
   car:load(C.CAR_FILE)
   car.roll = C.CAR_ROLL          -- 180: top of the car faces the eye (§2.2 probe)
@@ -100,32 +118,47 @@ function update(dt)
   if keyboard.pressed("p") then paused = not paused end
   if paused then return end
 
+  -- decor sprites ride the rotating world (nodes set every frame)
+  if track and decor_sprites then
+    local tr = Render.transform(track, stub_s, stub_u, C.ANCHOR_X, C.ANCHOR_Y)
+    Render.place_decor(track, tr, decor_sprites, C.W, C.H)
+  end
+
   if state == "menu" then
     if input.start_pressed() then state = "play" end
     return
   end
 
-  -- play: Phase 1 stub driving (real physics is Phase 4, roadmap §5)
+  -- play: Phase 3 auto-drive stub (constant cruise, u eases to centre;
+  -- real physics is Phase 4, roadmap §5). Pedals still bend the speed.
   if keyboard.pressed("escape") then
     state = "menu"
-    stub_v = 0
+    stub_v = C.STUB_CRUISE
     return
   end
 
   local steer = 0
   if keyboard.down("left") then steer = steer - 1 end
   if keyboard.down("right") then steer = steer + 1 end
-  stub_u = clamp(stub_u + steer * C.STUB_STEER * dt, -C.STUB_U_MAX, C.STUB_U_MAX)
+  if steer ~= 0 then
+    stub_u = clamp(stub_u + steer * C.STUB_STEER * dt,
+      -C.STUB_U_MAX, C.STUB_U_MAX)
+  else
+    stub_u = stub_u * math.max(0, 1 - 2.5 * dt)   -- ease back to centre
+  end
 
   if keyboard.down("x") or keyboard.down("up") then
     stub_v = math.min(C.STUB_TOP, stub_v + C.STUB_ACCEL * dt)
   elseif keyboard.down("c") or keyboard.down("down") then
     stub_v = math.max(0, stub_v - C.STUB_BRAKE * dt)
+  else
+    local d = C.STUB_CRUISE - stub_v
+    stub_v = stub_v + clamp(d, -140 * dt, 140 * dt)
   end
-  stub_dist = stub_dist + stub_v * dt
+  stub_s = (stub_s + stub_v * dt) % track.L
 
   -- Fixed vertical anchor; only a gentle lateral drift mirrors stub_u.
-  car:move(C.ANCHOR_X + stub_u * 0.35, C.ANCHOR_Y, C.CAR_Z)
+  car:move(C.ANCHOR_X + stub_u * 0.18, C.ANCHOR_Y, C.CAR_Z)
   car.roll = C.CAR_ROLL + steer * 14        -- lean into the steer
 end
 
@@ -139,20 +172,13 @@ function draw()
     return
   end
 
-  -- world canvas: flat grass + placeholder stub road (Phase 3 draws the
-  -- real rotating ribbon; this strip only proves the loop runs)
-  canvas.color = colors.green
-  canvas.rectangle(0, 0, C.W, C.H, true)
-  local rx = C.ANCHOR_X - C.STUB_ROAD_W / 2
-  canvas.color = colors.gray
-  canvas.rectangle(rx, 0, C.STUB_ROAD_W, C.H, true)
-  canvas.color = colors.white
-  canvas.rectangle(rx, 0, 3, C.H, true)
-  canvas.rectangle(rx + C.STUB_ROAD_W - 3, 0, 3, C.H, true)
-  canvas.color = colors.yellow
-  local off = stub_dist % 80
-  for y = -80 + off, C.H, 80 do
-    canvas.rectangle(C.ANCHOR_X - 3, y, 6, 36, true)
+  -- world canvas: the rotating ribbon (Phase 3, cars_render)
+  if track then
+    local tr = Render.transform(track, stub_s, stub_u, C.ANCHOR_X, C.ANCHOR_Y)
+    Render.draw_road(track, C, tr)
+  else
+    canvas.color = colors.green
+    canvas.rectangle(0, 0, C.W, C.H, true)
   end
 
   -- screen layer HUD (never rotates/shakes): hints + stub readouts
@@ -210,7 +236,7 @@ function draw()
     local bx, by = mm(track.river_s)
     screen.circle(bx, by, 3, true)
     screen.color = colors.yellow
-    local cx2, cy2 = mm(stub_dist % track.L)
+    local cx2, cy2 = mm(stub_s)
     screen.circle(cx2, cy2, 3, true)
     screen.color = colors.white
     screen.text(C.W - 136, 200, "seed " .. seed)
