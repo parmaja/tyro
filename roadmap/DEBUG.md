@@ -1,12 +1,12 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-5 done, Subtask 6a passed.** `miniLua/LuaDebugger.pas`
+> **Status: Subtasks 0-5 done, Subtasks 6a/6b passed.** `miniLua/LuaDebugger.pas`
 > (protocol core), `miniLua/LuaDebuggerHook.pas` (Lua hook integration),
 > `miniLua/LuaDbgpVars.pas` (variables/eval layer) and the Tyro host glue
 > (`src/tyrolib/TyroDebugger.pas`, transport adapter + pause session) exist and
 > are wired behind `IsDebug`. A full DBGp session (connect, attach, breakpoint,
-> step, inspect, detach) runs end-to-end against a test listener. Next: the
-> real miniEdit GUI test (Subtask 6b/6c).
+> step, inspect, detach) runs end-to-end against a test listener (6a) and against
+> a minilib `TmnListener` demo (6b). Next: the real miniEdit GUI test (6c).
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -251,8 +251,9 @@ the debugger is active:
 
 **Editor (protocol contract):**
 - `D:\lab\pascal\miniEdit\source\lib\dbgpServers.pas` — editor-side DBGp **server** = contract.
-- `D:\lab\pascal\miniEdit\source\test\DebugServer\` — stub debuggee (`mnDBGServers.pas`,
-  `MainForm.pas`, readme) for minimal wire checks.
+- `D:\lab\pascal\miniEdit\source\test\DebugServer\` — 2006 stub (`mnDBGServers.pas`,
+  `MainForm.pas`, readme); **obsolete** — does not compile against current minilib.
+  Superseded for 6b by `minilib\socket\demo\dbgp\dbgpserver_demo.lpr`.
 
 ## Subtasks (each = one commit; confirm before the next)
 
@@ -382,7 +383,21 @@ the debugger is active:
       exactly two chunks per command (`ReadRespond`) and never consumes a `<stop>`
       (`TdbgpRun.DoExecute` is empty), so an extra `<stop>` shifted every later
       response by one message. `ServeRun`/`ServeStep` alone keep the editor in step.
-  - Pending: **6b** — build + run the `DebugServer` stub
-    (`D:\lab\pascal\miniEdit\source\test\DebugServer\mnDebugServer.dpr`).
+  - Done 2026-12-11: **6b — headless listener demo passed.** The 2006 `DebugServer`
+    stub (`miniEdit\source\test\DebugServer\mnDebugServer.dpr`) no longer compiles
+    against current minilib (API drift: `TmnServer` is no longer `TComponent`-based,
+    `DoCreateConnection(vStream)` instead of `CreateConnection(socket)`, 4-arg
+    `ReadUntil`, no `WriteLn`/`KeepAlive`, `mnConsts` removed). Rebuilt a fresh
+    console listener instead, patterned on miniEdit's real `dbgpServers.pas`:
+    `minilib\socket\demo\dbgp\dbgpserver_demo.lpr` (+ `build.bat`). It uses the
+    current `TmnServer`/`TmnListener`/`TmnConnectionStream` stack — the same stack
+    miniEdit's production listener runs on (6a used a raw `TmnClientSocket`
+    emulator). Verified end-to-end against `tyro -debug`: listened on
+    `127.0.0.1:9000`, read tyro's two-chunk init (`fileuri`, `idekey="tyro"`),
+    sent `step_over` -> `<response command="step_over" transaction_id="1">`,
+    `detach` -> `status="stopping"`; tyro exited on its own and the listener kept
+    accepting. Wire encoding note: in `{$mode objfpc}` `string` is AnsiString, so
+    `TStreamHelper.WriteString` emits one byte/char (ANSI) — exactly what the
+    debuggee expects.
   - Pending: **6c** — real miniEdit GUI test (`D:\lab\pascal\miniEdit\bin\mne64.exe`,
     listener on port 9000).
