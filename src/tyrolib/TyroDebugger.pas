@@ -34,9 +34,12 @@ uses
 const
   { miniEdit listens here; the editor side is the server, Tyro the client. }
   cDbgpDefaultPort = 9000;
-  { A blocking read waits this long for the next editor command. The editor
-    may sit idle between runs, so a timeout is normal: the read returns 0 and
-    the session keeps serving. }
+  { SO_RCVTIMEO for the blocking read of the next editor command. While a stop
+    is served the editor may sit idle for a long time, so the recv times out
+    and returns <= 0; that is NOT a disconnect. TTyrDbgpTransport.Read treats
+    the timeout as a poll and keeps waiting while the socket is still
+    connected, so this value is just the wake-up interval, not a session
+    lifetime. }
   cDbgpReadTimeoutMs = 15000;
 
 type
@@ -167,20 +170,36 @@ end;
   use), which layers a read buffer over the socket and fills it via DoRead.
   ReadChunk scans the returned bytes for the NULL terminator and keeps any
   over-read remainder in its own buffer, so a short NULL-terminated command
-  is framed correctly no matter how many bytes the stream hands back. }
+  is framed correctly no matter how many bytes the stream hands back.
+
+  A served stop blocks here waiting for the editor's next command, and the
+  editor may sit idle for a long time. The blocking recv then hits SO_RCVTIMEO
+  and returns <= 0, but a timeout does NOT close the socket (minilib only
+  closes on erClosed/erInvalid, not erTimeout), so Connected stays True.
+  Treat the timeout as a poll: keep reading while the socket is still
+  connected. Only a real peer disconnect flips Connected to False and ends
+  the read with 0, which is what lets the session notice the editor is gone. }
 function TTyrDbgpTransport.Read(var ABuffer; ACount: Integer): Integer;
 var
   Local: array[0..1023] of Byte;
   R: Integer;
 begin
+  Result := 0;
   if (FSocket = nil) or (not FSocket.Connected) then
-    Exit(0);
-  FillChar(Local, SizeOf(Local), 0);
-  R := FSocket.Read(Local, SizeOf(Local));
-  if R <= 0 then
-    Exit(0);
-  Move(Local, ABuffer, R);
-  Result := R;
+    Exit;
+  while True do
+  begin
+    FillChar(Local, SizeOf(Local), 0);
+    R := FSocket.Read(Local, SizeOf(Local));
+    if R > 0 then
+    begin
+      Move(Local, ABuffer, R);
+      Exit(R);
+    end;
+    { R <= 0: idle timeout (keep waiting) or real disconnect (stop). }
+    if not FSocket.Connected then
+      Exit(0);
+  end;
 end;
 
 function TTyrDbgpTransport.Write(const ABuffer; ACount: Integer): Integer;
@@ -474,8 +493,9 @@ begin
     ReadRespond treats whatever second chunk arrives as that command's answer.
     An extra <stop> would shift every later response by one message, so run and
     step are answered by ServeRun/ServeStep alone and the editor stays in step. }
-  { Read one editor command and serve it. A read that yields nothing (editor
-    idle or socket closed) keeps the stop served until a command arrives. }
+  { Read one editor command and serve it. The transport waits out idle read
+    timeouts, so ReadCommand only returns False when the editor really
+    disconnected; that falls through to ppRun below and lets the script run on. }
   while FDebugger.ReadCommand(Cmd) do
   begin
     try
