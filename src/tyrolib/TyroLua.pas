@@ -993,6 +993,16 @@ type
     function Best_func(L: Plua_State): integer; cdecl;
   end;
 
+  { TLuaDebug }
+
+  //Global `debug` table. debug.log(msg) pushes msg to the editor's message list
+  //as a DBGp <message> packet while a debugger session is live (IsDebug); with no
+  //session it falls back to the local log, so the call is never a silent no-op.
+  TLuaDebug = class(TTyroLuaObject)
+  public
+    function Log_func(L: Plua_State): integer; cdecl;
+  end;
+
   { TLuaScript }
 
   TLuaScript = class(TTyroScript)
@@ -1041,6 +1051,9 @@ type
     LuaInput: TLuaInput;
     Game: TLuaGame;
     Score: TLuaScore;
+    //Global `debug` table: debug.log(msg) pushes to the editor's message list
+    //while debugging (see TLuaDebug).
+    Debug: TLuaDebug;
     QueueStats: TLuaQueue;
     Camera: TLuaCamera;
     //Owns every TLuaFile handed out by openfile(); freed after Lua.Close,
@@ -1119,6 +1132,9 @@ type
     procedure SceneDraw(const AName: string; AContext: Pointer);
   public
     procedure QueueConsoleRead(const APrompt: string; ACallbackRef: Integer);
+    { debug.log(msg): push a message to the editor's message list while a DBGp
+      session is live; otherwise fall back to the local log so it is never lost. }
+    procedure DebugLog(const AText: string);
   protected
 
     //input & timing
@@ -2700,6 +2716,7 @@ begin
   LuaInput := TLuaInput.Create('input', Self);
   Game := TLuaGame.Create('game', Self);
   Score := TLuaScore.Create('score', Self);
+  Debug := TLuaDebug.Create('debug', Self);
   QueueStats := TLuaQueue.Create('queue', Self);
   Camera := TLuaCamera.Create('camera', Self);
 
@@ -2942,6 +2959,10 @@ begin
   Lua.State.Register('score', 'top', Score, Score.Top_func);
   Lua.State.Register('score', 'add', Score, Score.Add_func);
   Lua.State.Register('score', 'best', Score, Score.Best_func);
+
+  //debug.log(msg): debug messages to the editor's message list while debugging.
+  Lua.State.RegisterTable('debug');
+  Lua.State.Register('debug', 'log', Debug, Debug.Log_func);
 
   Lua.State.RegisterGlobal('frametime', FrameTime_func);
   Lua.State.RegisterGlobal('time', TotalTime_func);
@@ -3274,6 +3295,7 @@ begin
   FreeAndNil(Shader);
   FreeAndNil(Game);
   FreeAndNil(Score);
+  FreeAndNil(Debug);
   FreeAndNil(LuaInput);
   FreeAndNil(Gamepad);
   FreeAndNil(Keyboard);
@@ -3397,6 +3419,17 @@ begin
     FDebugger.Free;
     FDebugger := nil;
   end;
+end;
+
+// debug.log(msg): while a DBGp session is live, push the message to the editor's
+// message list as an unsolicited <message> packet; otherwise fall back to the
+// local log so the call is never a silent no-op. Called from the script thread.
+procedure TLuaScript.DebugLog(const AText: string);
+begin
+  if FDebugger <> nil then
+    FDebugger.SendLog(AText)
+  else
+    Log.WriteLn(AText);
 end;
 
 //DBGp: tear the session down. Restores the previous hook and closes the
@@ -7012,6 +7045,29 @@ begin
   end;
   L.PushInteger(Best);
   Result := 1;
+end;
+
+{ TLuaDebug }
+
+// debug.log(msg [, msg2 ...]): joins the arguments with tabs and pushes them to
+// the editor's message list (DBGp <message>) while debugging; with no session it
+// falls back to the local log. Returns nothing.
+function TLuaDebug.Log_func(L: Plua_State): integer; cdecl;
+var
+  i, c: integer;
+  s: string;
+begin
+  c := L.StackCount;
+  s := '';
+  for i := 1 to c do
+  begin
+    if i > 1 then
+      s := s + #9;
+    s := s + L.ToString(i);
+  end;
+  if Script <> nil then
+    Script.DebugLog(s);
+  Result := 0;
 end;
 
 function TLuaScript.SceneAdd_func(L: Plua_State): integer; cdecl;

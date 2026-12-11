@@ -106,6 +106,9 @@ type
       disconnects (miniEdit drops the connection on status="stopping"). Safe to
       call more than once; a stop/detach already sent the same notification. }
     procedure NotifyFinished;
+    { Pushes a debug message to the editor's message list as an unsolicited DBGp
+      <message> packet (tyro's debug.log). No-op when the transport is down. }
+    procedure SendLog(const AText: string);
     { The hook; the host clears its PauseHandler before freeing the session so
       the interface refcount drops to the single owning reference. }
     property Hook: TLuaDbgpHook read FHook;
@@ -283,6 +286,13 @@ begin
     makes miniEdit close the connection; DebuggerStop closes it right after. }
   FDebugger.SendResponse('run', '-1', 'stopping', '', '');
   FStoppingSent := True;
+end;
+
+procedure TTyrDbgpSession.SendLog(const AText: string);
+begin
+  { Unsolicited <message> packet; the editor routes it to its message list. Safe
+    to call from the running script thread at any time (not only at a stop). }
+  FDebugger.SendMessage(AText);
 end;
 
 function TTyrDbgpSession.Limits: TLuaDbgpVarLimits;

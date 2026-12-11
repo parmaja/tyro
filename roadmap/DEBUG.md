@@ -1,13 +1,14 @@
 # Lua Debugger (DBGp client) for Tyro
 
-> **Status: Subtasks 0-6 done; 6a/6b/6c passed.** `miniLua/LuaDebugger.pas`
+> **Status: Subtasks 0-7 done; 6a/6b/6c passed.** `miniLua/LuaDebugger.pas`
 > (protocol core), `miniLua/LuaDebuggerHook.pas` (Lua hook integration),
 > `miniLua/LuaDbgpVars.pas` (variables/eval layer) and the Tyro host glue
 > (`src/tyrolib/TyroDebugger.pas`, transport adapter + pause session) exist and
 > are wired behind `IsDebug`. A full DBGp session (connect, attach, breakpoint,
 > step, inspect, detach) runs end-to-end against a test listener (6a), a minilib
-> `TmnListener` demo (6b), and the real miniEdit GUI (6c). The debugger roadmap
-> is complete.
+> `TmnListener` demo (6b), and the real miniEdit GUI (6c). Subtask 7 adds
+> `debug.log(msg)` → editor message list over DBGp `<message>`. The debugger
+> roadmap is complete.
 >
 > Rewritten 2026-12-10 to match the current code layout and a new placement decision:
 > the client lives in **miniLua** so it is reusable by any project that embeds Lua.
@@ -411,3 +412,29 @@ the debugger is active:
     command read time out and the session drop/resume; `TTyrDbgpTransport.Read`
     now waits out idle timeouts while the socket is connected (verified: a 25s
     pause survived and stepping stayed correct).
+- [x] **Subtask 7 — `debug.log(msg)` → editor message list (DBGp `<message>`).**
+  A script can now push debug text into miniEdit's log while a session is live.
+  - **Protocol:** DBGp's xdebug log channel — an unsolicited `<message
+    xmlns="urn:debugger_protocol_v1">text</message>` packet, same two-chunk
+    framing as every other packet, no `transaction_id`, does not resume the script.
+  - **miniLua** (`LuaDebugger.pas`): new public `TLuaDebugger.SendMessage(AText)`
+    emits the `<message>` packet via the existing `WriteMessage`.
+  - **Tyro glue** (`TyroDebugger.pas`): `TTyrDbgpSession.SendLog(AText)` forwards
+    to `SendMessage`.
+  - **TyroLua** (`TyroLua.pas`): new global `debug` table (`TLuaDebug`) with
+    `debug.log(msg [, msg2 ...])` — joins args with tabs and calls
+    `TLuaScript.DebugLog`. `DebugLog` sends via the live session, or falls back to
+    `Log.WriteLn` when there is no debugger, so the call is never a silent no-op.
+    Registered beside `score`; freed in `TLuaScript.Destroy`.
+  - **miniEdit** (`dbgpServers.pas`): `TdbgpAction.ReadRespond` now **drains**
+    unsolicited `<message>` packets — each is staged on the connection
+    (`TdbgpConnection.PostMessage`) and flushed to the log (`DeliverMessage` →
+    `Engine.SendLog`, `msgtLog`) via the same `Synchronize` pattern `ShowFile`
+    uses — then keeps reading until a real `<response>` arrives, so a message can
+    never shift the command/response pairing. Messages sent during a free run are
+    buffered and surface at the next stop (or at script end); that is the intended
+    behaviour for a command-driven editor that only reads when it has a command.
+  - **Verified** (`temp/dbgp_msg_test.lpr` + `temp/dbgp_log_test.tyro`): a listener
+    ran the full handshake, then drained **5/5** `<message>` packets with the exact
+    text (multi-arg tab join and XML escaping intact), `fail=0`; the same script run
+    **without** `-debug` exits 0 via the local-log fallback.

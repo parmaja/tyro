@@ -61,3 +61,27 @@ println("Hello, " .. name .. "!")
 
 See `demos/terminal_demo.tyro` and `demos/console_read_demo.tyro` for examples.
 
+### Debug messages (debug.log)
+
+| Function | Description |
+|----------|-------------|
+| `debug.log(msg [, msg2 ...])` | Push a debug message to the editor's message list while debugging |
+
+`debug.log` sends its arguments (joined with tabs) to **miniEdit's message list**
+as a DBGp `<message>` packet, but only while a debugger session is live (the
+script was started with `-debug` / Debug Mode). It never resumes or pauses the
+script — it is a pure log channel, so you can sprinkle it anywhere. With no
+debugger attached it falls back to the local log, so the call is never a silent
+no-op.
+
+```lua
+function update(dt)
+  if player.hp <= 0 then
+    debug.log("player died at", player.x, player.y)
+  end
+end
+```
+
+Messages sent while the script is running freely are buffered by the editor and
+surface at the next breakpoint stop (or when the script ends).
+
