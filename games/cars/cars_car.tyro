@@ -36,6 +36,7 @@ function M.new()
   return {
     s = 0, u = 0, v = 0, vu = 0,
     lean = 0, on_grass = false,
+    h = 0, slope = 0, tilt_slope = 0,   -- elevation at s (Phase 5)
     flip = nil, flip_cool = 0,
     roll_off = 0, tilt_off = 0, scale_mul = 1, z_off = 0,
     acc = 0, events = {},
@@ -135,6 +136,10 @@ end
 
 -- one fixed step. Returns nothing; events accumulate in car.events.
 local function step(car, T, C, inp, dt)
+  -- elevation at the car (slope gravity + render tilt read these)
+  car.h = T.h_at(car.s)
+  car.slope = T.slope_at(car.s)
+  car.tilt_slope = math.deg(math.atan(car.slope))  -- +slope -> nose up
   local gas = inp.gas and not car.flip
   local brake = inp.brake and not car.flip
   local steer = car.flip and 0 or clamp(inp.steer or 0, -1, 1)
@@ -188,6 +193,12 @@ local function step(car, T, C, inp, dt)
     if car.on_grass then
       if car.v > 0 then car.v = math.max(0, car.v - C.GRASS_DECEL * dt)
       elseif car.v < 0 then car.v = math.min(0, car.v + C.GRASS_DECEL * dt) end
+    end
+    -- slope gravity (§3.3): uphill bleeds speed, downhill gains it;
+    -- overspeed past VTOP (a downhill run) bleeds off gently
+    car.v = car.v - car.slope * C.GRAVITY_K * dt
+    if car.v > C.VTOP then
+      car.v = math.max(C.VTOP, car.v - (car.v - C.VTOP) * 10 * dt)
     end
     local authority = clamp(math.abs(car.v) / C.STEER_MIN_SPEED, 0, 1)
     car.vu = car.vu + steer * C.STEER_ACCEL * authority * dt

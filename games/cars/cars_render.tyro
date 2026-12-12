@@ -51,8 +51,20 @@ local function quad(x1, y1, x2, y2, x3, y3, x4, y4, col, W, H)
   canvas.triangle(x1, y1, x3, y3, x4, y4, true)
 end
 
-local ASPHALT = 0xFF4A4A4A
+local ASPHALT_LO = 0xFF363636   -- road tint in the dip
+local ASPHALT_HI = 0xFF626262   -- road tint on the crest (§3.3 reads)
 local GRASS_DARK = 0xFF2E7D32
+
+-- lerp two packed $AABBGGRR colours (arithmetic only, no bit ops)
+local function mixcol(c1, c2, t)
+  local function chan(c, shift)
+    return math.floor(c / shift) % 256
+  end
+  local r = math.floor(chan(c1, 1) + (chan(c2, 1) - chan(c1, 1)) * t + 0.5)
+  local g = math.floor(chan(c1, 256) + (chan(c2, 256) - chan(c1, 256)) * t + 0.5)
+  local b = math.floor(chan(c1, 65536) + (chan(c2, 65536) - chan(c1, 65536)) * t + 0.5)
+  return 0xFF000000 + b * 65536 + g * 256 + r
+end
 
 -- M.draw_road(T, C, tr): grass, tufts, asphalt ribbon, kerbs, edge
 -- lines, centre dashes, chequered start line. Canvas layer only --
@@ -86,6 +98,7 @@ function M.draw_road(T, C, tr)
   local pLtx, pLty = tr.su(s0, -(half - 5))
   local pRtx, pRty = tr.su(s0, half - 5)
   local pCx, pCy = tr.su(s0, 0)
+  local prev_h = T.h_at(s0)
 
   for s = s0 + step, s1, step do
     local Lx, Ly = tr.su(s, -half)
@@ -96,7 +109,21 @@ function M.draw_road(T, C, tr)
     local Rtx, Rty = tr.su(s, half - 5)
     local Cx2, Cy2 = tr.su(s, 0)
 
-    quad(pLx, pLy, pRx, pRy, Rx, Ry, Lx, Ly, ASPHALT, W, H)
+    -- asphalt tinted by elevation, with a contour stripe where the
+    -- height bucket changes (§3.3: hills you can SEE from above)
+    local h_mid = T.h_at(s - step / 2)
+    local ht = (h_mid / (C.HILL_H or 70)) * 0.5 + 0.5
+    if ht < 0 then ht = 0 elseif ht > 1 then ht = 1 end
+    quad(pLx, pLy, pRx, pRy, Rx, Ry, Lx, Ly, mixcol(ASPHALT_LO, ASPHALT_HI, ht), W, H)
+    if math.floor(h_mid / C.CONTOUR_STEP) ~= math.floor(prev_h / C.CONTOUR_STEP) then
+      local sm = s - step / 2
+      local ax1, ay1 = tr.su(sm - 1.5, -half)
+      local bx1, by1 = tr.su(sm - 1.5, half)
+      local cx1, cy1 = tr.su(sm + 1.5, half)
+      local dx1, dy1 = tr.su(sm + 1.5, -half)
+      quad(ax1, ay1, bx1, by1, cx1, cy1, dx1, dy1, 0xFF2B2B2B, W, H)
+    end
+    prev_h = h_mid
 
     local bucket = math.floor((s - step / 2) / C.KERB_PERIOD) % 2
     local kcol = bucket == 0 and colors.red or colors.white

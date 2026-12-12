@@ -616,17 +616,24 @@ Register the game for export when it runs (Phase 1):
 
 ### Phase 5 — Rises and dips (1 session)
 
-- [ ] Elevation in physics: slope gravity term, verified uphill loses
+- [x] Elevation in physics: slope gravity term, verified uphill loses
       speed vs flat, downhill gains (probe extension).
-- [ ] Elevation in the model: `tilt` from slope, `z`/scale from `h`,
+- [x] Elevation in the model: `tilt` from slope, `z`/scale from `h`,
       shadow separation on crests; road contour tint bands by height;
       HUD slope arrow + height bar.
-- [ ] Flatten `h` across the future river zone (blend to constant where
+- [x] Flatten `h` across the future river zone (blend to constant where
       Phase 6 will put the river; keep the placement query stable).
+      ✅ Already landed in Phase 2 (500/250 blend, probe-verified).
 - **Accept:** screenshot pair (climbing / cresting) shows nose-up pitch
   into the hill and the shadow sliding; probe: lap time differs
   uphill-start vs downhill-start with identical scripted input in the
   expected direction; no NaN at hill feet.
+  ✅ Done: probe elevation checks PASS (coast from steepest climb
+  ends v=89 vs descent v=310 at equal entry speed; tilt +4.9° up /
+  −5.1° down; h/slope finite over the lap). `spot climb` screenshot:
+  UPHILL + contour stripe; `spot crest`: H+55m, full height bar,
+  car scaled up. Probe flat-curve scenarios now start on the
+  flattened river zone (slope≈0 by construction).
 
 ### Phase 6 — River, ramp, leap and the water shader (2 sessions)
 

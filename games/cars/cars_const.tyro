@@ -98,4 +98,10 @@ C.FLIP_DUR_MAX = 0.9             -- flip duration cap (harder = longer spin)
 C.COUNTDOWN = 3                  -- seconds of 3-2-1-GO lockout
 C.LAPS = 1                       -- laps per time trial
 
+-- Elevation feel (Phase 5, §3.3; h(s) itself is generated in Phase 2)
+C.GRAVITY_K = 1400               -- slope gravity: decel = slope * K px/s^2
+C.Z_PER_H = 0.6                  -- model z per world-px of elevation (shadow slide)
+C.SCALE_PER_H = 0.0012           -- model scale change per px of elevation
+C.CONTOUR_STEP = 12              -- road contour stripe every this many px of h
+
 return C

@@ -84,10 +84,36 @@ local function fresh_best()
   best = load("best_" .. seed, 0) or 0
 end
 
+-- debug spot placement (straight|hairpin|crest|climb|descend), applied
+-- after every reset so autostart screenshots land on the named feature
+local function apply_spot()
+  if not spot or not track then return end
+  if spot == "straight" then
+    sim.s = (track.river_s - 700) % track.L
+  elseif spot == "hairpin" or spot == "crest" then
+    local best_v, best_s = -1, 0
+    for i = 1, track.n do
+      local v = spot == "hairpin" and math.abs(track.curv[i])
+        or track.h_at(track.cum[i])
+      if v > best_v then best_v, best_s = v, track.cum[i] end
+    end
+    sim.s = best_s
+  elseif spot == "climb" or spot == "descend" then
+    local best_v, best_s = -1e9, 0
+    for i = 1, track.n do
+      local v = track.slope_at(track.cum[i])
+      if spot == "descend" then v = -v end
+      if v > best_v then best_v, best_s = v, track.cum[i] end
+    end
+    sim.s = best_s
+  end
+end
+
 -- place the sim at the start line and enter countdown. The crash debug
 -- word re-aims the car at the first rock instead (screenshot aid).
 local function reset_race()
   Car.reset(sim)
+  apply_spot()
   race_time = 0
   laps_done = 0
   last_is_best = false
@@ -127,10 +153,20 @@ end
 -- gentle lateral drift, lean + flip offsets, squash scale, flip hop.
 local function pose_model()
   if not model then return end
-  model:move(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y, C.CAR_Z + sim.z_off)
+  -- elevation pose (§3.3): pitch into the slope, crests bring the car
+  -- nearer (z + scale) so its shadow slides; flip offsets ride on top
+  local h, slope = 0, 0
+  if track then
+    h = track.h_at(sim.s)
+    slope = track.slope_at(sim.s)
+  end
+  model:move(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y,
+    C.CAR_Z + sim.z_off + h * C.Z_PER_H)
   model.roll = C.CAR_ROLL + sim.lean * 14 + sim.roll_off
-  model.tilt = sim.tilt_off
-  if model_sized then model.scale = base_scale * sim.scale_mul end
+  model.tilt = math.deg(math.atan(slope)) + sim.tilt_off
+  if model_sized then
+    model.scale = base_scale * sim.scale_mul * (1 + h * C.SCALE_PER_H)
+  end
 end
 
 -- ---- boot -------------------------------------------------------------
@@ -151,19 +187,7 @@ local function boot_world()
   decor_sprites = Render.make_decor(track, C)
   exhaust = Render.make_exhaust(28)
   fresh_best()
-  if spot then
-    if spot == "straight" then
-      sim.s = (track.river_s - 700) % track.L
-    elseif spot == "hairpin" or spot == "crest" then
-      local best_v, best_s = -1, 0
-      for i = 1, track.n do
-        local v = spot == "hairpin" and math.abs(track.curv[i])
-          or track.h_at(track.cum[i])
-        if v > best_v then best_v, best_s = v, track.cum[i] end
-      end
-      sim.s = best_s
-    end
-  end
+  apply_spot()                   -- menu backdrop; reset_race re-applies
   model = models.new("player_car")
   model:load(C.CAR_FILE)
   model.roll = C.CAR_ROLL        -- 180: top of the car faces the eye (§2.2 probe)
@@ -342,9 +366,22 @@ function draw()
   elseif state == "race" then
     center_text(fmt_time(race_time), 16, colors.white)
     center_text(math.floor(math.abs(sim.v) * 0.36) .. " km/h", 38, colors.white)
+    local slope_word = sim.slope > 0.02 and "UPHILL"
+      or (sim.slope < -0.02 and "DOWNHILL" or "FLAT")
+    center_text(string.format("H %+.0fm %s", sim.h, slope_word), 58, colors.white)
     if sim.on_grass then
-      center_text("GRASS!", 58, colors.yellow)
+      center_text("GRASS!", 78, colors.yellow)
     end
+    -- height bar (right edge, under the minimap seed label)
+    local hb_x, hb_y, hb_h = C.W - 34, 220, 120
+    screen.color = colors.black
+    screen.rectangle(hb_x, hb_y, 26, hb_h, true)
+    local frac = clamp((sim.h + C.HILL_H) / (2 * C.HILL_H), 0, 1)
+    screen.color = colors.green
+    screen.rectangle(hb_x + 2, hb_y + hb_h - 2 - math.floor((hb_h - 4) * frac),
+      22, math.floor((hb_h - 4) * frac), true)
+    screen.color = colors.gray
+    screen.text(hb_x + 2, hb_y - 14, "H")
     if go_flash > 0 then
       center_text("GO!", 280, colors.green)
     end
