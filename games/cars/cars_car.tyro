@@ -1,0 +1,249 @@
+-- cars_car.tyro -- player-car physics state machine (pure Lua).
+--
+-- No window/canvas/audio: step() mutates a plain state table from a
+-- normalised input table, pushes world events ({type="boing"|"bump"|
+-- "lap", ...}) for callers to drain, and exposes pose offsets
+-- (roll_off/tilt_off/scale_mul/z_off) for the renderer. Headless
+-- probes in temp/ drive it directly (Phase 4).
+--
+-- State: s (arc px along track), u (lateral px, +right), v (px/s along
+-- track, negative = reverse), vu (lateral px/s), lean (-1..1 smoothed
+-- steer for the render), on_grass, flip {t, dur, axis, dir} or nil,
+-- flip_cool, acc (fixed-step accumulator), events list.
+-- Airborne/leap state lands in Phase 6 (air fields reserved).
+
+local M = {}
+
+local function clamp(v, lo, hi)
+  if v < lo then return lo end
+  if v > hi then return hi end
+  return v
+end
+
+local function sign(v)
+  if v > 0 then return 1 elseif v < 0 then return -1 end
+  return 0
+end
+
+-- shortest signed arc distance on the lap circle (a - b wrapped)
+local function arc_delta(a, b, L)
+  local d = (a - b) % L
+  if d > L / 2 then d = d - L end
+  return d
+end
+
+function M.new()
+  return {
+    s = 0, u = 0, v = 0, vu = 0,
+    lean = 0, on_grass = false,
+    flip = nil, flip_cool = 0,
+    roll_off = 0, tilt_off = 0, scale_mul = 1, z_off = 0,
+    acc = 0, events = {},
+    air = nil, -- Phase 6
+  }
+end
+
+function M.reset(car)
+  local ev = car.events
+  local acc = car.acc
+  local fresh = M.new()
+  for k, v in pairs(fresh) do car[k] = v end
+  car.events = ev
+  car.acc = acc or 0
+  car.events = {}
+  return car
+end
+
+-- binary search in T.decor (sorted by s) for colliders near arc s.
+-- Calls fn(decor_entry, ds) for each within window_px (arc distance).
+local function near_decor(T, s, window_px, fn)
+  local decor = T.decor
+  local n = #decor
+  if n == 0 then return end
+  local lo, hi = 1, n
+  while lo < hi do
+    local mid = math.floor((lo + hi) / 2)
+    if decor[mid].s < s - window_px then lo = mid + 1 else hi = mid end
+  end
+  for i = lo, n do
+    local ds = arc_delta(decor[i].s, s, T.L)
+    if ds > window_px and decor[i].s > s then break end
+    fn(decor[i], ds)
+  end
+  -- wrap-around tail: entries near s=0 when the car is near L (and v.v.)
+  if s > T.L - window_px then
+    for i = 1, n do
+      if decor[i].s > window_px then break end
+      fn(decor[i], arc_delta(decor[i].s, s, T.L))
+    end
+  elseif s < window_px then
+    for i = n, 1, -1 do
+      if decor[i].s < T.L - window_px then break end
+      fn(decor[i], arc_delta(decor[i].s, s, T.L))
+    end
+  end
+end
+
+local function start_flip(car, C, axis, dir, impact)
+  local dur = clamp(C.FLIP_DUR_BASE + (impact - C.FLIP_MIN) / 900,
+    C.FLIP_DUR_BASE, C.FLIP_DUR_MAX)
+  car.flip = { t = 0, dur = dur, axis = axis, dir = dir, impact = impact }
+  car.flip_cool = dur + C.FLIP_COOL
+  car.events[#car.events + 1] = { type = "boing", impact = impact,
+    axis = axis, dir = dir }
+end
+
+-- resolve circle collisions in (s,u) space. While flipping: push-out
+-- only (no velocity change, no retrigger). Grounded only in Phase 4;
+-- Phase 6 skips this whole call while airborne.
+local function collide(car, T, C)
+  local window_px = C.CAR_R + 64
+  near_decor(T, car.s, window_px, function(d, ds_arc)
+    local ds = arc_delta(car.s, d.s, T.L)   -- collider -> car along track
+    local du = car.u - d.u                  -- collider -> car lateral
+    local rr = C.CAR_R + d.r
+    local dist2 = ds * ds + du * du
+    if dist2 >= rr * rr or dist2 == 0 then return end
+    local dist = math.sqrt(dist2)
+    local ns, nu = ds / dist, du / dist     -- unit normal away from collider
+    -- push the car out to the surface, in track space
+    car.s = (d.s + ns * (rr + 1)) % T.L
+    car.u = d.u + nu * (rr + 1)
+    if car.flip then return end             -- push-out only while flipping
+    local vn = car.v * ns + car.vu * nu     -- < 0 means driving into it
+    if vn >= 0 then return end              -- already separating
+    local impact = -vn
+    local vt = car.v * (-nu) + car.vu * ns  -- tangential speed
+    local vn2 = -vn * C.REST
+    local vt2 = vt * C.TANG_DAMP
+    car.v = vn2 * ns + vt2 * (-nu)
+    car.vu = vn2 * nu + vt2 * ns
+    if impact >= C.FLIP_MIN and car.flip_cool <= 0 then
+      if math.abs(ns) >= math.abs(nu) then
+        -- front hit (collider ahead, ns<0) -> forward flip (-360 tilt);
+        -- rear hit (ns>0) -> backflip (+360 tilt)
+        start_flip(car, C, "tilt", ns < 0 and -1 or 1, impact)
+      else
+        -- side hit -> barrel roll AWAY from the obstacle (dir = nu sign)
+        start_flip(car, C, "roll", sign(nu), impact)
+      end
+    else
+      car.events[#car.events + 1] = { type = "bump", impact = impact }
+    end
+  end)
+end
+
+-- one fixed step. Returns nothing; events accumulate in car.events.
+local function step(car, T, C, inp, dt)
+  local gas = inp.gas and not car.flip
+  local brake = inp.brake and not car.flip
+  local steer = car.flip and 0 or clamp(inp.steer or 0, -1, 1)
+
+  -- smoothed lean for the render pose
+  car.lean = car.lean + (steer - car.lean) * math.min(1, 10 * dt)
+
+  car.on_grass = math.abs(car.u) > C.ROAD_HALF
+
+  if car.flip then
+    -- locked controls, hard decay, pose from the flip clock
+    local F = car.flip
+    F.t = F.t + dt
+    local t01 = clamp(F.t / F.dur, 0, 1)
+    local ease = 1 - (1 - t01) * (1 - t01) * (1 - t01)   -- easeOutCubic
+    if F.axis == "roll" then
+      car.roll_off = F.dir * 360 * ease
+      car.tilt_off = 0
+    else
+      car.tilt_off = F.dir * 360 * ease
+      car.roll_off = 0
+    end
+    local sq = math.sin(math.pi * t01)
+    car.scale_mul = 1 - 0.28 * sq + 0.12 * math.sin(2 * math.pi * t01) * (1 - t01)
+    car.z_off = 20 * sq
+    -- decay speed hard while tumbling
+    local dec = 380 * dt
+    if car.v > 0 then car.v = math.max(0, car.v - dec)
+    elseif car.v < 0 then car.v = math.min(0, car.v + dec) end
+    car.vu = car.vu * math.exp(-3 * dt)
+    if F.t >= F.dur then
+      car.flip = nil
+      car.roll_off, car.tilt_off, car.z_off = 0, 0, 0
+      car.scale_mul = 1
+    end
+  else
+    car.roll_off, car.tilt_off, car.z_off, car.scale_mul = 0, 0, 0, 1
+    if gas then
+      local taper = 1 - 0.75 * clamp(math.max(car.v, 0) / C.VTOP, 0, 1)
+      car.v = math.min(C.VTOP, car.v + C.ACCEL * taper * dt)
+    elseif brake then
+      if car.v > 0 then
+        car.v = math.max(0, car.v - C.BRAKE * dt)
+      else
+        car.v = math.max(-C.REVERSE_TOP, car.v - C.REVERSE_ACCEL * dt)
+      end
+    else
+      if car.v > 0 then car.v = math.max(0, car.v - C.ENGINE_BRAKE * dt)
+      elseif car.v < 0 then car.v = math.min(0, car.v + C.ENGINE_BRAKE * dt) end
+    end
+    if car.on_grass then
+      if car.v > 0 then car.v = math.max(0, car.v - C.GRASS_DECEL * dt)
+      elseif car.v < 0 then car.v = math.min(0, car.v + C.GRASS_DECEL * dt) end
+    end
+    local authority = clamp(math.abs(car.v) / C.STEER_MIN_SPEED, 0, 1)
+    car.vu = car.vu + steer * C.STEER_ACCEL * authority * dt
+    local damp = car.on_grass and C.LAT_DAMP_GRASS or C.LAT_DAMP_ROAD
+    car.vu = car.vu * math.exp(-damp * dt)
+    car.vu = clamp(car.vu, -C.VU_MAX, C.VU_MAX)
+  end
+
+  if car.flip_cool > 0 then car.flip_cool = car.flip_cool - dt end
+
+  -- integrate along the track (forward wrap = a lap crossing)
+  local s_raw = car.s + car.v * dt
+  if s_raw >= T.L then
+    car.events[#car.events + 1] = { type = "lap" }
+  end
+  car.s = s_raw % T.L
+  car.u = car.u + car.vu * dt
+
+  -- soft wall beyond the grass, then a hard clamp so we never escape
+  local bound = C.ROAD_HALF + C.U_BOUND_EXTRA
+  local au = math.abs(car.u)
+  if au > bound then
+    car.vu = car.vu - sign(car.u) * (au - bound) * 30 * dt
+  end
+  local hard = C.ROAD_HALF + C.U_HARD_EXTRA
+  if au > hard then
+    car.u = sign(car.u) * hard
+    if sign(car.u) > 0 and car.vu > 0 then car.vu = 0 end
+    if sign(car.u) < 0 and car.vu < 0 then car.vu = 0 end
+  end
+
+  collide(car, T, C)
+end
+
+M.step = step
+
+-- M.advance(car, T, C, inp, frame_dt) -> steps executed this frame.
+-- Fixed-step accumulator (docs/timing.md): identical step sequence at
+-- any render fps; backlog beyond MAX_STEPS is dropped, never replayed.
+function M.advance(car, T, C, inp, frame_dt)
+  car.acc = car.acc + frame_dt
+  local steps = 0
+  while car.acc >= C.STEP and steps < C.MAX_STEPS do
+    step(car, T, C, inp, C.STEP)
+    car.acc = car.acc - C.STEP
+    steps = steps + 1
+  end
+  if steps >= C.MAX_STEPS then car.acc = 0 end
+  return steps
+end
+
+-- drain and clear the event list (oldest first)
+function M.drain(car)
+  local ev = car.events
+  car.events = {}
+  return ev
+end
+
+return M

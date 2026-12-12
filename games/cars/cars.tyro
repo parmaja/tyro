@@ -6,21 +6,25 @@
 --  camera looks straight down; the car sits fixed at a screen anchor,
 --  always pointing at the top of the screen, while the WORLD rotates
 --  and streams past underneath. See roadmap.md for the full plan --
---  this file is Phase 1: splash -> menu -> stub driving on a placeholder
---  road. Real track/physics/river land in Phases 2-6.
+--  this file is Phase 4: real driving physics, rubber-car 3D flips on
+--  collision, exhaust bubble smoke, and the countdown/time-trial flow.
 --
 --  Controls:  X / UP        accelerate (hold)
 --             C / DOWN      brake, reverse at a standstill (hold)
---             LEFT / RIGHT  steer
---             SPACE/ENTER   start
+--             LEFT / RIGHT  steer (lean into it)
+--             SPACE/ENTER   start / retry
+--             R             new random track (finish card)
 --             P             pause / resume
 --             ESC           back to menu
---  Run:  bin\tyro.exe games\cars\cars.tyro [autostart] [--screenshot:N]
+--  Run:  bin\tyro.exe games\cars\cars.tyro [seed <n>] [autostart]
+--        [spot straight|hairpin|crest] [--screenshot:N]
 --======================================================================
 
 local C = require("cars_const")
 local Track = require("cars_track")
 local Render = require("cars_render")
+local Car = require("cars_car")
+local Input = require("cars_input")
 
 window.show(C.W, C.H)
 window.fps = C.FPS
@@ -28,32 +32,105 @@ world.title = "Cars - Time Trial"
 world.backcolor = "green"
 
 -- ---- state ------------------------------------------------------------
-local state = "boot"             -- boot -> menu -> play (+ paused flag)
+local state = "boot"             -- boot -> menu -> countdown -> race -> finish
 local paused = false
 local boot = C.BOOT_TIME
 local autostart = false
-local seed = (millis() % 100000) + 1
+local crash_debug = false
 local spot = nil                 -- debug: straight|hairpin|crest (screenshots)
+local seed = (millis() % 100000) + 1
 for i = 1, #args do
   if args[i] == "autostart" then autostart = true end
+  if args[i] == "crash" then crash_debug = true end
   if args[i] == "seed" and tonumber(args[i + 1]) then
     seed = math.floor(tonumber(args[i + 1]))
   end
   if args[i] == "spot" and args[i + 1] then spot = args[i + 1] end
 end
-local track = nil                -- generated circuit (cars_track, Phase 2)
-local decor_sprites = nil        -- pooled decor sprites (cars_render)
 
-local car = nil                  -- the 3D player car (models object)
-local car_sized = false
-local stub_s = 0                 -- Phase 3 auto-drive arc position (px)
-local stub_u = 0                 -- Phase 3 lateral offset, eases to centre
-local stub_v = C.STUB_CRUISE     -- Phase 3 auto-drive speed (px/s)
+local track = nil                -- generated circuit (cars_track)
+local decor_sprites = nil        -- pooled decor sprites (cars_render)
+local exhaust = nil              -- bubble-smoke pool (cars_render §3.8)
+local bubble_rng = rng(777)
+local puff_timer = 1.5
+local last_gas = false
+
+local model = nil                -- the 3D player car (models object)
+local model_sized = false
+local base_scale = 1
+local sim = Car.new()            -- physics state (cars_car, pure Lua)
+
+local cd_t = 0                   -- countdown seconds remaining
+local go_flash = 0               -- "GO!" display timer after countdown
+local race_time = 0              -- sim seconds this run
+local laps_done = 0
+local best = 0                   -- best time for this seed (0 = none set)
+local last_is_best = false
+local ui_time = 0                -- accumulated update dt (popup clock)
+local boing_until = -1
 
 -- ---- helpers ----------------------------------------------------------
 local function center_text(s, y, col)
   screen.color = col
   screen.text((C.W - textwidth(s)) / 2, y, s)
+end
+
+local function fmt_time(t)
+  local m = math.floor(t / 60)
+  return string.format("%d:%06.3f", m, t - m * 60)
+end
+
+local function fresh_best()
+  best = load("best_" .. seed, 0) or 0
+end
+
+-- place the sim at the start line and enter countdown. The crash debug
+-- word re-aims the car at the first rock instead (screenshot aid).
+local function reset_race()
+  Car.reset(sim)
+  race_time = 0
+  laps_done = 0
+  last_is_best = false
+  if crash_debug then
+    for i = 1, #track.decor do
+      local d = track.decor[i]
+      -- mid-lap rock only: starting just behind s=0 would wrap-count a lap
+      if d.kind == "rock" and d.s > 1500 and math.abs(d.u) <= 260 then
+        sim.s = d.s - 150
+        sim.u = d.u
+        sim.v = 430
+        break
+      end
+    end
+  end
+  cd_t = crash_debug and 0.5 or C.COUNTDOWN
+  state = "countdown"
+end
+
+local function new_track()
+  seed = math.floor(bubble_rng() * 90000) + 1000
+  track = Track.generate(seed, C)
+  fresh_best()
+  reset_race()
+end
+
+local function finish_race()
+  last_is_best = (best == 0 or race_time < best)
+  if last_is_best then
+    save("best_" .. seed, race_time)
+    best = race_time
+  end
+  state = "finish"
+end
+
+-- compose the model pose from sim state every frame: fixed anchor,
+-- gentle lateral drift, lean + flip offsets, squash scale, flip hop.
+local function pose_model()
+  if not model then return end
+  model:move(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y, C.CAR_Z + sim.z_off)
+  model.roll = C.CAR_ROLL + sim.lean * 14 + sim.roll_off
+  model.tilt = sim.tilt_off
+  if model_sized then model.scale = base_scale * sim.scale_mul end
 end
 
 -- ---- boot -------------------------------------------------------------
@@ -71,10 +148,12 @@ end
 
 local function boot_world()
   track = Track.generate(seed, C)
-  decor_sprites = Render.make_decor(track)
+  decor_sprites = Render.make_decor(track, C)
+  exhaust = Render.make_exhaust(28)
+  fresh_best()
   if spot then
     if spot == "straight" then
-      stub_s = (track.river_s - 700) % track.L
+      sim.s = (track.river_s - 700) % track.L
     elseif spot == "hairpin" or spot == "crest" then
       local best_v, best_s = -1, 0
       for i = 1, track.n do
@@ -82,84 +161,150 @@ local function boot_world()
           or track.h_at(track.cum[i])
         if v > best_v then best_v, best_s = v, track.cum[i] end
       end
-      stub_s = best_s
+      sim.s = best_s
     end
   end
-  car = models.new("player_car")
-  car:load(C.CAR_FILE)
-  car.roll = C.CAR_ROLL          -- 180: top of the car faces the eye (§2.2 probe)
-  car.angle = 0                  -- nose up-screen, forever (world rotates)
-  car:move(C.ANCHOR_X, C.ANCHOR_Y, C.CAR_Z)
-  car:show()
+  model = models.new("player_car")
+  model:load(C.CAR_FILE)
+  model.roll = C.CAR_ROLL        -- 180: top of the car faces the eye (§2.2 probe)
+  model.angle = 0                -- nose up-screen, forever (world rotates)
+  model:move(C.ANCHOR_X, C.ANCHOR_Y, C.CAR_Z)
+  model:show()
   world.enable = true
-  state = autostart and "play" or "menu"
+  if autostart then
+    reset_race()
+  else
+    state = "menu"
+  end
 end
 
 -- Size the car from its bounding box the first frame the mesh is ready.
-local function size_car_once()
-  if car_sized or not (car and car.loaded) then return end
-  local size = math.max(car.width, car.height, car.depth)
-  if size > 0 then car.scale = C.CAR_PX / size end
-  car_sized = true
-  print("CAR bbox w=" .. tostring(car.width) .. " h=" .. tostring(car.height)
-    .. " d=" .. tostring(car.depth) .. " scale=" .. tostring(car.scale))
+local function size_model_once()
+  if model_sized or not (model and model.loaded) then return end
+  local size = math.max(model.width, model.height, model.depth)
+  if size > 0 then base_scale = C.CAR_PX / size end
+  model.scale = base_scale
+  model_sized = true
+  print("CAR bbox w=" .. tostring(model.width) .. " h=" .. tostring(model.height)
+    .. " d=" .. tostring(model.depth) .. " scale=" .. tostring(base_scale))
 end
 
 -- ---- update -----------------------------------------------------------
 function update(dt)
+  ui_time = ui_time + dt
   if state == "boot" then
     boot = boot - dt
     if boot <= 0 then boot_world() end
     return
   end
 
-  size_car_once()
+  size_model_once()
 
   if keyboard.pressed("p") then paused = not paused end
   if paused then return end
 
-  -- decor sprites ride the rotating world (nodes set every frame)
+  -- decor sprites + exhaust bubbles ride the rotating world / clock
   if track and decor_sprites then
-    local tr = Render.transform(track, stub_s, stub_u, C.ANCHOR_X, C.ANCHOR_Y)
+    local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y)
     Render.place_decor(track, tr, decor_sprites, C.W, C.H)
+  end
+  if exhaust then
+    Render.update_exhaust(exhaust, dt)
+    if state == "countdown" or state == "race" or state == "finish" then
+      puff_timer = puff_timer - dt
+      if puff_timer <= 0 then
+        Render.cough(exhaust, C.ANCHOR_X + sim.u * 0.18,
+          C.ANCHOR_Y + 36, sim.v, bubble_rng)
+        puff_timer = 2 + bubble_rng() * 2
+      end
+    end
   end
 
   if state == "menu" then
-    if input.start_pressed() then state = "play" end
+    pose_model()
+    if input.start_pressed() then reset_race() end
     return
   end
 
-  -- play: Phase 3 auto-drive stub (constant cruise, u eases to centre;
-  -- real physics is Phase 4, roadmap §5). Pedals still bend the speed.
+  if state == "countdown" then
+    pose_model()
+    if keyboard.pressed("escape") then
+      state = "menu"
+      return
+    end
+    cd_t = cd_t - dt
+    if cd_t <= 0 then
+      state = "race"
+      race_time = 0
+      go_flash = 0.6
+    end
+    return
+  end
+
+  if state == "finish" then
+    pose_model()
+    if keyboard.pressed("r") then
+      new_track()
+      return
+    end
+    if input.start_pressed() then
+      reset_race()
+      return
+    end
+    if keyboard.pressed("escape") then state = "menu" end
+    return
+  end
+
+  -- race
+  if go_flash > 0 then go_flash = go_flash - dt end
   if keyboard.pressed("escape") then
     state = "menu"
-    stub_v = C.STUB_CRUISE
     return
   end
 
-  local steer = 0
-  if keyboard.down("left") then steer = steer - 1 end
-  if keyboard.down("right") then steer = steer + 1 end
-  if steer ~= 0 then
-    stub_u = clamp(stub_u + steer * C.STUB_STEER * dt,
-      -C.STUB_U_MAX, C.STUB_U_MAX)
-  else
-    stub_u = stub_u * math.max(0, 1 - 2.5 * dt)   -- ease back to centre
+  local inp = Input.read()
+  if inp.gas and not last_gas then
+    -- throttle blip: the engine coughs (§3.8)
+    if exhaust then
+      Render.cough(exhaust, C.ANCHOR_X + sim.u * 0.18,
+        C.ANCHOR_Y + 36, sim.v, bubble_rng)
+    end
+    puff_timer = math.max(puff_timer, 1.2)
+  end
+  last_gas = inp.gas
+
+  local steps = Car.advance(sim, track, C, inp, dt)
+  race_time = race_time + steps * C.STEP
+
+  for i = 1, #sim.events do
+    local ev = sim.events[i]
+    if ev.type == "boing" then
+      boing_until = ui_time + 0.7
+      particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y, 12,
+        { color = "white", speed = 170, life = 0.5, size = 4, layer = 1000 })
+      if exhaust then
+        Render.cough(exhaust, C.ANCHOR_X + sim.u * 0.18,
+          C.ANCHOR_Y + 36, sim.v, bubble_rng)
+      end
+      world.shake(2.5)
+    elseif ev.type == "bump" then
+      world.shake(1.2)
+    elseif ev.type == "lap" then
+      laps_done = laps_done + 1
+      if laps_done >= C.LAPS then finish_race() end
+    end
+  end
+  Car.drain(sim)
+
+  -- grass rumble + skid dust
+  if sim.on_grass and math.abs(sim.v) > 60 then world.shake(1.1) end
+  if math.abs(sim.vu) > 150 and math.abs(sim.v) > 140 then
+    particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y + 18, 2,
+      { color = "gray", speed = 50, life = 0.5, size = 4,
+        spread = 50, direction = 90 })
   end
 
-  if keyboard.down("x") or keyboard.down("up") then
-    stub_v = math.min(C.STUB_TOP, stub_v + C.STUB_ACCEL * dt)
-  elseif keyboard.down("c") or keyboard.down("down") then
-    stub_v = math.max(0, stub_v - C.STUB_BRAKE * dt)
-  else
-    local d = C.STUB_CRUISE - stub_v
-    stub_v = stub_v + clamp(d, -140 * dt, 140 * dt)
-  end
-  stub_s = (stub_s + stub_v * dt) % track.L
-
-  -- Fixed vertical anchor; only a gentle lateral drift mirrors stub_u.
-  car:move(C.ANCHOR_X + stub_u * 0.18, C.ANCHOR_Y, C.CAR_Z)
-  car.roll = C.CAR_ROLL + steer * 14        -- lean into the steer
+  pose_model()
 end
 
 -- ---- draw -------------------------------------------------------------
@@ -172,41 +317,65 @@ function draw()
     return
   end
 
-  -- world canvas: the rotating ribbon (Phase 3, cars_render)
+  -- world canvas: the rotating ribbon (cars_render)
   if track then
-    local tr = Render.transform(track, stub_s, stub_u, C.ANCHOR_X, C.ANCHOR_Y)
+    local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y)
     Render.draw_road(track, C, tr)
   else
     canvas.color = colors.green
     canvas.rectangle(0, 0, C.W, C.H, true)
   end
 
-  -- screen layer HUD (never rotates/shakes): hints + stub readouts
+  -- screen layer HUD (never rotates/shakes)
   screen.clear()
   if state == "menu" then
     center_text("CARS - TIME TRIAL", 60, colors.white)
     center_text("press SPACE / ENTER to race", 90, colors.yellow)
-    center_text("X gas  C brake  arrows steer", 120, colors.white)
-    center_text("P pause  ESC menu", 142, colors.gray)
-  else
-    center_text("stub speed: " .. math.floor(stub_v), 16, colors.white)
-    center_text("X gas  C brake  arrows steer", 36, colors.white)
-    center_text("P pause  ESC menu", 56, colors.gray)
-    if car and car.loaded then
-      screen.color = colors.black
-      screen.rectangle(4, C.H - 22, 252, 18, true)
-      screen.color = colors.white
-      screen.text(8, C.H - 18, string.format("bbox %.2f x %.2f x %.2f",
-        car.width, car.height, car.depth))
+    if best > 0 then
+      center_text("BEST " .. fmt_time(best), 112, colors.white)
     end
-    if paused then
-      center_text("PAUSED", 300, colors.yellow)
+    center_text("X gas  C brake  arrows steer", 132, colors.white)
+    center_text("P pause  ESC menu", 154, colors.gray)
+  elseif state == "countdown" then
+    center_text(fmt_time(race_time), 16, colors.white)
+    center_text(tostring(math.max(1, math.ceil(cd_t))), 280, colors.yellow)
+  elseif state == "race" then
+    center_text(fmt_time(race_time), 16, colors.white)
+    center_text(math.floor(math.abs(sim.v) * 0.36) .. " km/h", 38, colors.white)
+    if sim.on_grass then
+      center_text("GRASS!", 58, colors.yellow)
     end
+    if go_flash > 0 then
+      center_text("GO!", 280, colors.green)
+    end
+    -- lap progress bar along the bottom
+    local bw = 280
+    local bx = (C.W - bw) / 2
+    screen.color = colors.black
+    screen.rectangle(bx, C.H - 34, bw, 12, true)
+    screen.color = colors.green
+    screen.rectangle(bx, C.H - 34,
+      math.floor(bw * clamp(sim.s / track.L, 0, 1)), 12, true)
+  elseif state == "finish" then
+    center_text("FINISH!", 200, colors.yellow)
+    center_text("TIME  " .. fmt_time(race_time), 240, colors.white)
+    if last_is_best then
+      center_text("NEW BEST!", 266, colors.green)
+    else
+      center_text("BEST  " .. fmt_time(best), 266, colors.white)
+    end
+    center_text("SPACE retry   R new track", 310, colors.white)
+    center_text("ESC menu", 332, colors.gray)
   end
 
-  -- Whole-circuit minimap (Phase 2 debug draw; becomes the Phase 7 HUD
-  -- minimap): loop polyline top-right, green=start, blue=river,
-  -- yellow=stub position along the lap.
+  if ui_time < boing_until then
+    center_text("BOING!", C.ANCHOR_Y - 96, colors.yellow)
+  end
+  if paused then
+    center_text("PAUSED", 300, colors.yellow)
+  end
+
+  -- whole-circuit minimap (Phase 2 debug draw; Phase 7 polishes it)
   if track then
     local bw = math.max(track.maxx - track.minx, 1)
     local bh = math.max(track.maxy - track.miny, 1)
@@ -236,7 +405,7 @@ function draw()
     local bx, by = mm(track.river_s)
     screen.circle(bx, by, 3, true)
     screen.color = colors.yellow
-    local cx2, cy2 = mm(stub_s)
+    local cx2, cy2 = mm(sim.s)
     screen.circle(cx2, cy2, 3, true)
     screen.color = colors.white
     screen.text(C.W - 136, 200, "seed " .. seed)

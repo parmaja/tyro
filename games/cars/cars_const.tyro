@@ -67,4 +67,35 @@ C.TREE_R = 16                    -- collider radii (px)
 C.ROCK_R = 20
 C.SIGN_R = 9
 
+-- Driving physics + time trial (Phase 4, cars_car.tyro; roadmap §3.6/§3.7)
+C.STEP = 1 / 120                 -- fixed sim step (accumulator, docs/timing.md)
+C.MAX_STEPS = 10                 -- catch-up cap per frame, backlog dropped
+C.ACCEL = 330                    -- px/s^2 at full gas (tapers near top speed)
+C.VTOP = 430                     -- top speed px/s (~155 km/h on the fake dial)
+C.BRAKE = 540                    -- px/s^2 braking decel
+C.REVERSE_TOP = 95               -- reverse speed cap
+C.REVERSE_ACCEL = 210            -- px/s^2 in reverse
+C.ENGINE_BRAKE = 70              -- px/s^2 coast-down with no pedal
+C.GRASS_DECEL = 320              -- extra px/s^2 shed on grass
+C.STEER_ACCEL = 1050             -- lateral px/s^2 at full steer
+C.LAT_DAMP_ROAD = 5.5            -- lateral grip (1/s exponential damp, tarmac)
+C.LAT_DAMP_GRASS = 2.2           -- lateral grip on grass (slides more)
+C.VU_MAX = 300                   -- lateral speed cap px/s
+C.STEER_MIN_SPEED = 70           -- below this speed steering fades out
+C.U_BOUND_EXTRA = 170            -- soft wall this far beyond the asphalt edge
+C.U_HARD_EXTRA = 210             -- hard clamp this far beyond the edge
+C.CAR_R = 26                     -- player circle radius for collisions
+
+-- Rubber collisions / flips (§3.7)
+C.REST = 0.65                    -- normal restitution (bounce kept)
+C.TANG_DAMP = 0.8                -- tangential velocity kept on a bounce
+C.FLIP_MIN = 95                  -- normal impact px/s that triggers a flip
+C.FLIP_COOL = 1.2                -- seconds before another flip can trigger
+C.FLIP_DUR_BASE = 0.55           -- flip duration at FLIP_MIN impact
+C.FLIP_DUR_MAX = 0.9             -- flip duration cap (harder = longer spin)
+
+-- Race flow (§3.6)
+C.COUNTDOWN = 3                  -- seconds of 3-2-1-GO lockout
+C.LAPS = 1                       -- laps per time trial
+
 return C

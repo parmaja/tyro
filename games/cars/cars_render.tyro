@@ -139,42 +139,42 @@ end
 -- their sprites; placement hides anything outside the viewport.
 local DECOR_LAYER = -5
 
-function M.make_decor(T)
-  local trees, rocks, signs = {}, {}, {}
-  for i = 1, #T.decor do
-    local d = T.decor[i]
-    if d.kind == "tree" then trees[#trees + 1] = d
-    elseif d.kind == "rock" then rocks[#rocks + 1] = d
-    elseif d.kind == "sign" then signs[#signs + 1] = d end
-  end
-  local h = { trees = {}, rocks = {}, signs = {} }
-  local function batch(prefix, tex, list)
-    if #list == 0 then return {} end
-    local t = tex(prefix, 96, #list)
-    for i = 1, #list do
+-- Pools are sized to the CONSTANT maxima (not the current track's
+-- decor count) so a new seed (R key) reuses them: place_decor hides
+-- every pooled sprite beyond the current track's per-kind count.
+function M.make_decor(T, C)
+  local ntree = (C and C.TREE_COUNT) or 90
+  local nrock = (C and C.ROCK_COUNT) or 35
+  local nsign = (C and C.SIGN_COUNT) or 12
+  local h = { trees = {}, rocks = {}, signs = {},
+              pool = { tree = ntree, rock = nrock, sign = nsign } }
+  local function batch(prefix, tex, count)
+    if count <= 0 then return {} end
+    local t = tex(prefix, 96, count)
+    for i = 1, count do
       t[i].layer = DECOR_LAYER
       t[i].visible = false
     end
     return t
   end
-  local trunks = batch("tree_trunk", sprites.blob, trees)
-  local canopies = batch("tree_can", sprites.blob, trees)
-  local highlights = batch("tree_hi", sprites.puff, trees)
-  for i = 1, #trees do trunks[i].tint = 0xFF6D4C41 end       -- brown
-  for i = 1, #trees do canopies[i].tint = 0xFF2E7D32 end     -- leaf green
-  for i = 1, #trees do
+  local trunks = batch("tree_trunk", sprites.blob, ntree)
+  local canopies = batch("tree_can", sprites.blob, ntree)
+  local highlights = batch("tree_hi", sprites.puff, ntree)
+  for i = 1, ntree do trunks[i].tint = 0xFF6D4C41 end        -- brown
+  for i = 1, ntree do canopies[i].tint = 0xFF2E7D32 end      -- leaf green
+  for i = 1, ntree do
     highlights[i].tint = 0xFF81C784                          -- sunlit top
     highlights[i].alpha = 130
   end
-  for i = 1, #trees do
+  for i = 1, ntree do
     h.trees[i] = { trunk = trunks[i], canopy = canopies[i], hi = highlights[i] }
   end
-  local rock_spr = batch("rock", sprites.blob, rocks)
-  for i = 1, #rocks do rock_spr[i].tint = 0xFF9E9E9E end
-  for i = 1, #rocks do h.rocks[i] = rock_spr[i] end
-  local sign_spr = batch("sign", sprites.blob, signs)
-  for i = 1, #signs do sign_spr[i].tint = colors.gold end
-  for i = 1, #signs do h.signs[i] = sign_spr[i] end
+  local rock_spr = batch("rock", sprites.blob, nrock)
+  for i = 1, nrock do rock_spr[i].tint = 0xFF9E9E9E end
+  for i = 1, nrock do h.rocks[i] = rock_spr[i] end
+  local sign_spr = batch("sign", sprites.blob, nsign)
+  for i = 1, nsign do sign_spr[i].tint = colors.gold end
+  for i = 1, nsign do h.signs[i] = sign_spr[i] end
   h.counts = { tree = 0, rock = 0, sign = 0 }
   return h
 end
@@ -221,6 +221,78 @@ function M.place_decor(T, tr, h, W, H)
       if spr then
         spr.visible = on
         if on then show_at(spr, sx, sy - 8, 20 / 96) end
+      end
+    end
+  end
+  -- hide pooled leftovers beyond this track's counts (new-seed safe)
+  for i = h.counts.tree + 1, h.pool.tree do
+    local set = h.trees[i]
+    if set then
+      set.trunk.visible = false
+      set.canopy.visible = false
+      set.hi.visible = false
+    end
+  end
+  for i = h.counts.rock + 1, h.pool.rock do
+    if h.rocks[i] then h.rocks[i].visible = false end
+  end
+  for i = h.counts.sign + 1, h.pool.sign do
+    if h.signs[i] then h.signs[i].visible = false end
+  end
+end
+
+-- ---- exhaust bubble smoke (§3.8) ---------------------------------------
+-- A fixed pool of puff sprites with per-bubble state {x, y, t, life,
+-- drift, phase}; dead bubbles are hidden and reused by M.cough.
+-- Bubbles grow 14->42px while fading and drifting down-screen (back
+-- relative to the fixed car); drift speed scales with car speed.
+function M.make_exhaust(count)
+  local pool = {}
+  local sprs = sprites.puff("exhaust", 96, count or 28)
+  for i = 1, #sprs do
+    sprs[i].layer = DECOR_LAYER
+    sprs[i].visible = false
+    sprs[i].tint = 0xFFB0BEC5                      -- pale blue-grey smoke
+    pool[i] = { spr = sprs[i], t = 1e9, life = 1, x = 0, y = 0,
+                drift = 0, phase = 0 }
+  end
+  return pool
+end
+
+-- cough(pool, x, y, car_speed, rngfn): wake up to 5 dead bubbles at
+-- (x,y) (x jittered +-10). rngfn() -> 0..1.
+function M.cough(pool, x, y, car_speed, rngfn)
+  local n = 0
+  for i = 1, #pool do
+    local b = pool[i]
+    if b.t >= b.life and n < 5 then
+      n = n + 1
+      b.t = 0
+      b.life = 1.4 + rngfn() * 0.6
+      b.x = x + (rngfn() - 0.5) * 20
+      b.y = y + (rngfn() - 0.5) * 6
+      b.drift = 26 + math.abs(car_speed) * 0.4 + rngfn() * 14
+      b.phase = rngfn() * 6.28
+      b.spr.visible = true
+    end
+  end
+end
+
+function M.update_exhaust(pool, dt)
+  for i = 1, #pool do
+    local b = pool[i]
+    if b.t < b.life then
+      b.t = b.t + dt
+      if b.t >= b.life then
+        b.spr.visible = false
+      else
+        local t01 = b.t / b.life
+        b.y = b.y + b.drift * dt
+        b.x = b.x + math.sin(b.t * 3 + b.phase) * 9 * dt
+        b.spr.x = b.x
+        b.spr.y = b.y
+        b.spr.scale = (14 + 28 * t01) / 96
+        b.spr.alpha = math.floor(150 * (1 - t01))
       end
     end
   end

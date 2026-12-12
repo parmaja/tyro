@@ -1,0 +1,40 @@
+-- cars_input.tyro -- one normalised input table for the car sim.
+--
+-- Keyboard (the spec): arrows steer, X/UP accelerate, C/DOWN brake.
+-- Pedals and steering are read by keyboard NAME (docs/input.md trap:
+-- input.x_pressed() answers the C key, so the game never uses the
+-- arcade pair names for pedals). Gamepad mapping lands in Phase 8 by
+-- feeding the same {steer, gas, brake} shape.
+--
+-- Probes drive the sim with plain tables of this shape, or with
+-- M.scripted(list) readers (one entry per fixed step).
+
+local M = {}
+
+M.NEUTRAL = { steer = 0, gas = false, brake = false }
+
+function M.read()
+  local steer = 0
+  if keyboard.down("left") then steer = steer - 1 end
+  if keyboard.down("right") then steer = steer + 1 end
+  return {
+    steer = steer,
+    gas = keyboard.down("x") or keyboard.down("up"),
+    brake = keyboard.down("c") or keyboard.down("down"),
+  }
+end
+
+-- M.scripted(list): list[i] = {steer, gas=true/false, brake=...};
+-- returns a reader: fn(i) -> input table (last entry repeats).
+function M.scripted(list)
+  return function(i)
+    local e = list[math.min(i, #list)] or M.NEUTRAL
+    return {
+      steer = e.steer or 0,
+      gas = e.gas or false,
+      brake = e.brake or false,
+    }
+  end
+end
+
+return M

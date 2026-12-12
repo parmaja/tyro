@@ -280,8 +280,11 @@ function M.generate(seed, C)
       end
     end
   end
-  scatter_into(decor, C.TREE_COUNT or 90, "tree", 45, 500, C.TREE_R or 16)
-  scatter_into(decor, C.ROCK_COUNT or 35, "rock", 30, 380, C.ROCK_R or 20)
+  -- solids stay inside the car's reachable band: the soft wall sits at
+  -- ROAD_HALF+U_BOUND_EXTRA (170) and the hard clamp at +210, so a
+  -- collider beyond ~+185 could never be hit. Far scenery is tufts.
+  scatter_into(decor, C.TREE_COUNT or 90, "tree", 45, 185, C.TREE_R or 16)
+  scatter_into(decor, C.ROCK_COUNT or 35, "rock", 30, 165, C.ROCK_R or 20)
   scatter_into(decor, C.SIGN_COUNT or 12, "sign", 18, 45, C.SIGN_R or 9)
   scatter_into(tufts, C.TUFT_COUNT or 260, "tuft", 8, 420, 0)
   local function by_s(a, b) return a.s < b.s end

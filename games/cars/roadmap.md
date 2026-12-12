@@ -565,13 +565,13 @@ Register the game for export when it runs (Phase 1):
 
 ### Phase 4 — Driving physics + the time trial (1–2 sessions)
 
-- [ ] `cars_input.tyro` (keyboard `←/→/↑/↓/X/C`, scripted table for
+- [x] `cars_input.tyro` (keyboard `←/→/↑/↓/X/C`, scripted table for
       probes; pad in Phase 8) and `cars_car.tyro` fixed-step physics:
       accel/brake/reverse curve, top speed, steering → lateral velocity
       with grip falloff at speed, off-road (grass) drag + rumble shake
       (small), soft edge push-back beyond the grass bound on |u|.
       Car visual lean from steer rate.
-- [ ] **Rubber collisions + flips (§3.7):** circle-vs-collider in track
+- [x] **Rubber collisions + flips (§3.7):** circle-vs-collider in track
       space (grounded only), push-out + restitution bounce, and the
       `flip` state — barrel roll away from a side hit, forward flip on
       a front hit, backflip from behind — driven by sim numbers
@@ -579,11 +579,11 @@ Register the game for export when it runs (Phase 1):
       `roll = 180 + lean`. Squash pulse on `scale`, small `z` hop,
       input locked while flipped, `flip_cool` anti-retrigger, star/dust
       burst + `BOING!` screen popup. No damage anywhere.
-- [ ] Race flow (§3.6): countdown with lock-out, sim-time timer, lap
+- [x] Race flow (§3.6): countdown with lock-out, sim-time timer, lap
       wrap, finish card, best-per-seed `save`/`load`, pause `P`, `R` new
       seed, `Esc` menu. HUD v1 on `screen`: time, speed (km/h faked ×0.36
       px→km/h display), progress %.
-- [ ] `temp/probe_physics.tyro`: scripted gas → speed curve monotonic to
+- [x] `temp/probe_physics.tyro`: scripted gas → speed curve monotonic to
       top speed; brake stops and reverses slowly; grass drag > road
       drag; `s` wraps `L` exactly once per lap; timer at fixed steps is
       fps-independent (step the accumulator at 30/120 Hz, same lap time);
@@ -604,6 +604,15 @@ Register the game for export when it runs (Phase 1):
   `sprites.puff` batch coughed from behind the car every few seconds,
   growing/fading/drifting back — verify in the same screenshot run
   that a cluster is visible trailing the rear bumper.
+  ✅ Done: `temp/probe_physics.tyro` ALL PASS (gas curve to 430 cap,
+  brake→reverse −95, grass drag, PD full lap 24.1 s, head-on boing
+  tilt-flip turn=360° with pose restored, tap bump no-flip, cooldown
+  no-retrigger, never inside a collider, accumulator identical at
+  30/60/120 Hz). `crash` debug screenshots show mid-flip squash +
+  shadow separation + `BOING!` + exhaust puff. Two design fixes from
+  probing: solid scatter capped inside the reachable |u| band
+  (colliders at |u|=426 could never be hit), decor pools fixed-sized
+  so `R` new-seed needs no sprite rebuild.
 
 ### Phase 5 — Rises and dips (1 session)
 
