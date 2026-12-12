@@ -38,16 +38,27 @@ local boot = C.BOOT_TIME
 local autostart = false
 local crash_debug = false
 local leap_debug = false
+local drive_full = false         -- `drive`: forced gas from s=0 (full lap)
 local finish_debug = false
 local debug_audio = false
+local perf_on = false            -- `perf` word: 600-frame budget report
+local perf_frames, perf_done, perf_done_frames = 0, false, 0
+local perf_sim_sum, perf_sim_max = 0, 0
+local perf_draw_sum, perf_draw_max, perf_t0 = 0, 0, 0
 local spot = nil                 -- debug: straight|hairpin|crest (screenshots)
 local seed = (millis() % 100000) + 1
 for i = 1, #args do
   if args[i] == "autostart" then autostart = true end
   if args[i] == "crash" then crash_debug = true end
   if args[i] == "leap" then leap_debug = true end
+  if args[i] == "drive" then leap_debug, drive_full = true, true end
   if args[i] == "finish" then finish_debug = true end
   if args[i] == "audiodebug" then debug_audio = true end
+  if args[i] == "perf" then
+    perf_on = true
+    autostart = true
+    leap_debug = true            -- auto-drive so the sample is real gameplay
+  end
   if args[i] == "seed" and tonumber(args[i + 1]) then
     seed = math.floor(tonumber(args[i + 1]))
   end
@@ -209,11 +220,12 @@ local function reset_race()
       end
     end
   end
-  if leap_debug then
+  if leap_debug and not drive_full then
     sim.s = (track.lip_s - 250) % track.L
     sim.v = 0
   end
-  cd_t = (crash_debug or leap_debug) and 0.5 or C.COUNTDOWN
+  cd_t = (crash_debug or (leap_debug and not drive_full)) and 0.5
+    or C.COUNTDOWN
   state = "countdown"
 end
 
@@ -413,8 +425,21 @@ function update(dt)
   end
   last_gas = inp.gas
 
+  local perf_t0 = 0
+  if perf_on then perf_t0 = time() end
   local steps = Car.advance(sim, track, C, inp, dt)
   race_time = race_time + steps * C.STEP
+  if perf_on then
+    local dms = (time() - perf_t0) * 1000
+    perf_sim_sum = perf_sim_sum + dms
+    if dms > perf_sim_max then perf_sim_max = dms end
+    perf_frames = perf_frames + 1
+    if perf_frames >= 600 and not perf_done then perf_done = true end
+  end
+  if perf_done then
+    perf_done_frames = perf_done_frames + 1
+    if perf_done_frames > 120 then exit() end
+  end
 
   for i = 1, #sim.events do
     local ev = sim.events[i]
@@ -468,6 +493,7 @@ end
 
 -- ---- draw -------------------------------------------------------------
 function draw()
+  if perf_on then perf_t0 = time() end
   if state == "boot" then
     -- the init() splash card stays on the screen glass until boot ends
     center_text("CARS", 240, colors.white)
@@ -625,5 +651,25 @@ function draw()
     screen.circle(cx2, cy2, 3, true)
     screen.color = colors.white
     screen.text(C.W - 136, 200, "seed " .. seed)
+  end
+
+  if perf_on then
+    if state == "race" then
+      local dms = (time() - perf_t0) * 1000
+      perf_draw_sum = perf_draw_sum + dms
+      if dms > perf_draw_max then perf_draw_max = dms end
+    end
+    if perf_done then
+      panel(90, 150, 460, 86)
+      local n = math.max(perf_frames, 1)
+      center_text("PERF seed " .. seed .. " shader "
+        .. (river_shader and "on" or "off"), 164, colors.yellow)
+      center_text(string.format("sim  mean %.2f ms  worst %.2f ms",
+        perf_sim_sum / n, perf_sim_max), 186, colors.white)
+      center_text(string.format("draw mean %.2f ms  worst %.2f ms (queue)",
+        perf_draw_sum / n, perf_draw_max), 206, colors.white)
+      center_text("over " .. perf_frames .. " frames @60fps target",
+        226, colors.gray)
+    end
   end
 end

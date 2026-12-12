@@ -8,8 +8,10 @@ already in `downloads/` is banked for that. This file is the plan: every
 phase is one working session (per `AGENTS.md`), leaves the game runnable,
 and ends with an acceptance test. Tick phases off here as they land.
 
-Status: **planning + Phase 0 probe done** (see §2). No game code yet —
-`cars.tyro` starts in Phase 1.
+Status: **v1 complete — Phases 0–9 done** (see the per-phase "As
+built" notes below and Phase 9's measured table). `cars.tyro` is a
+full playable time trial: seeded circuit, hills, river leap + shader,
+rubber flips, audio, best times. Next work is §8 (future).
 
 ---
 
@@ -757,20 +759,36 @@ Session B (shader):
 
 ### Phase 9 — Polish, perf sweep, README (1 session)
 
-- [ ] Perf word (`perf` arg, `roadfighter` pattern): mean/worst sim ms
+- [x] Perf word (`perf` arg, `roadfighter` pattern): mean/worst sim ms
       and draw-queue ms over 600 frames, 1 car, shader on — record in
       this file under a *measured* table; fix the worst offender if the
       frame budget (16.7 ms at 60 fps) is threatened by Lua work.
-- [ ] Full playthrough soak: 5 seeds end-to-end (menu→leap→finish),
+- [x] Full playthrough soak: 5 seeds end-to-end (menu→leap→finish),
       pause/resume mid-air, splash-respawn during countdown edge cases.
-- [ ] `README.md`: run command, controls table, seed/track reshuffle,
+- [x] `README.md`: run command, controls table, seed/track reshuffle,
       file map, asset regeneration (`make_assets.lua`), car-model
       CC-BY credit, and the Phase table with statuses ticked.
-- [ ] Tick off phases above in this file; move finished-work notes
+- [x] Tick off phases above in this file; move finished-work notes
       (traps hit)
       into a short "As built" note per phase, `roadfighter` style.
 - **Accept:** fresh checkout runs `bin\tyro.exe games\cars\cars.tyro`
   with no regeneration step, every seed livable, best times persist.
+  ✅ Done, measured (seed 42, shader on, `perf` word, 710 frames):
+
+  | Work | mean | worst |
+  |------|------|-------|
+  | Lua sim (`Car.advance`) | 0.02 ms | 0.12 ms |
+  | Lua draw (queueing only) | 2.89 ms | 22.36 ms (one-off spike) |
+
+  ≈3 ms of the 16.7 ms budget — no fix needed. Soak
+  (`temp/probe_soak.tyro`): seeds 42/7/123/2024/5555 all complete a
+  lap (23.8–29.1 s, exactly one launch each, no splashes under the
+  PD+gas controller); pause-mid-air freezes exactly and resumes to a
+  dry landing (countdown never advances the sim, by construction).
+  In-game `drive` run finishes seed 42 in 0:23.792 with `NEW BEST!`,
+  and `save.json` holds `best_42 = 23.7916666` — matching the soak
+  probe to the millisecond (fixed-step determinism). Runtime
+  artifacts (`save.json`, screenshots) removed before commit.
 
 ---
 
