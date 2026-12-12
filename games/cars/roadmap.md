@@ -681,19 +681,31 @@ Session B (shader):
 
 ### Phase 7 — Menus, HUD polish, generated art (1 session)
 
-- [ ] `make_assets.lua` (run inside Tyro, per `AGENTS.md` — no Python):
+- [x] `make_assets.lua` (run inside Tyro, per `AGENTS.md` — no Python):
       bake `.sprite` atlases for trees/rocks/signs/ramp chevrons with
       `images.sheet`/`savesprite` (`sheet.color = colors.white` before
       `sheet.image`, docs trap), and `sound.generate` the Phase 8 SFX
       wavs. Deterministic re-run = byte-identical outputs.
-- [ ] HUD final: big timer, best/delta, speed, lap progress bar with
+      ✅ As built: PNGs (tree/rock/sign) + 7 wavs baked and *used*
+      (decor pools load the PNGs; wavs wire up in Phase 8). Chevrons
+      stay canvas triangles (track-space geometry, like the road).
+      Rerun hashes identical for every file — except the first
+      "noise" splash wav, which the engine RNG made nondeterministic;
+      splash is now a deterministic sweep (documented in the bake).
+- [x] HUD final: big timer, best/delta, speed, lap progress bar with
       river + ramp markers, **minimap** (loop polyline + car dot +
       river tick), slope/height readouts, countdown lamps.
-- [ ] Menu/finish/pause cards finished; CC-BY credit for the car model
+      ✅ As built: timer is shadow-doubled text, not a TTF switch —
+      `font.use()` is queued and lags a frame (jet2026 notes), which
+      garbled the HUD in testing; lamps, ramp tick, lip minimap dot,
+      and finish delta (+3.214s) all in.
+- [x] Menu/finish/pause cards finished; CC-BY credit for the car model
       ("Low Poly Small car" by scailman) on splash and menu; controls
       card listing `X`/`C`/arrows.
 - **Accept:** screenshots of menu / countdown / racing / finish all
   readable at 480×640; `make_assets.lua` re-run produces no diff.
+  ✅ Done: all four state screenshots verified readable; bake rerun
+  hash-identical.
 
 ### Phase 8 — Audio + juice (1 session)
 

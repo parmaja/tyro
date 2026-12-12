@@ -242,33 +242,19 @@ function M.make_decor(T, C)
   local nsign = ((C and C.SIGN_COUNT) or 12) + 4   -- + ramp posts/JUMP sign
   local h = { trees = {}, rocks = {}, signs = {},
               pool = { tree = ntree, rock = nrock, sign = nsign } }
-  local function batch(prefix, tex, count)
-    if count <= 0 then return {} end
-    local t = tex(prefix, 96, count)
+  -- baked PNGs from make_assets.lua (Phase 7), one pooled sprite each
+  local function pool_from_file(prefix, file, count, dest)
     for i = 1, count do
-      t[i].layer = DECOR_LAYER
-      t[i].visible = false
+      local s = sprites.new(prefix .. i)
+      s:load(file)
+      s.layer = DECOR_LAYER
+      s.visible = false
+      dest[i] = s
     end
-    return t
   end
-  local trunks = batch("tree_trunk", sprites.blob, ntree)
-  local canopies = batch("tree_can", sprites.blob, ntree)
-  local highlights = batch("tree_hi", sprites.puff, ntree)
-  for i = 1, ntree do trunks[i].tint = 0xFF6D4C41 end        -- brown
-  for i = 1, ntree do canopies[i].tint = 0xFF2E7D32 end      -- leaf green
-  for i = 1, ntree do
-    highlights[i].tint = 0xFF81C784                          -- sunlit top
-    highlights[i].alpha = 130
-  end
-  for i = 1, ntree do
-    h.trees[i] = { trunk = trunks[i], canopy = canopies[i], hi = highlights[i] }
-  end
-  local rock_spr = batch("rock", sprites.blob, nrock)
-  for i = 1, nrock do rock_spr[i].tint = 0xFF9E9E9E end
-  for i = 1, nrock do h.rocks[i] = rock_spr[i] end
-  local sign_spr = batch("sign", sprites.blob, nsign)
-  for i = 1, nsign do sign_spr[i].tint = colors.gold end
-  for i = 1, nsign do h.signs[i] = sign_spr[i] end
+  pool_from_file("tree", "sprites/tree.png", ntree, h.trees)
+  pool_from_file("rock", "sprites/rock.png", nrock, h.rocks)
+  pool_from_file("sign", "sprites/sign.png", nsign, h.signs)
   h.counts = { tree = 0, rock = 0, sign = 0 }
   return h
 end
@@ -290,42 +276,30 @@ function M.place_decor(T, tr, h, W, H)
     local on = sx >= -90 and sx <= W + 90 and sy >= -90 and sy <= H + 90
     if d.kind == "tree" then
       h.counts.tree = h.counts.tree + 1
-      local set = h.trees[h.counts.tree]
-      if set then
-        set.trunk.visible = on
-        set.canopy.visible = on
-        set.hi.visible = on
-        if on then
-          local r = 26 + (d.r or 16)
-          show_at(set.trunk, sx, sy + r * 0.55, (r * 0.8) / 96)
-          show_at(set.canopy, sx, sy - r * 0.25, (r * 2.4) / 96)
-          show_at(set.hi, sx - r * 0.35, sy - r * 0.55, (r * 1.2) / 96)
-        end
+      local spr = h.trees[h.counts.tree]
+      if spr then
+        spr.visible = on
+        if on then show_at(spr, sx, sy, ((d.r or 16) * 2.6) / 48) end
       end
     elseif d.kind == "rock" then
       h.counts.rock = h.counts.rock + 1
       local spr = h.rocks[h.counts.rock]
       if spr then
         spr.visible = on
-        if on then show_at(spr, sx, sy, ((d.r or 20) * 2.2) / 96) end
+        if on then show_at(spr, sx, sy, ((d.r or 20) * 2.2) / 40) end
       end
     elseif d.kind == "sign" then
       h.counts.sign = h.counts.sign + 1
       local spr = h.signs[h.counts.sign]
       if spr then
         spr.visible = on
-        if on then show_at(spr, sx, sy - 8, 20 / 96) end
+        if on then show_at(spr, sx, sy - 10, 1.0) end
       end
     end
   end
   -- hide pooled leftovers beyond this track's counts (new-seed safe)
   for i = h.counts.tree + 1, h.pool.tree do
-    local set = h.trees[i]
-    if set then
-      set.trunk.visible = false
-      set.canopy.visible = false
-      set.hi.visible = false
-    end
+    if h.trees[i] then h.trees[i].visible = false end
   end
   for i = h.counts.rock + 1, h.pool.rock do
     if h.rocks[i] then h.rocks[i].visible = false end

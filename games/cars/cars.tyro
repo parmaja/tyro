@@ -38,12 +38,14 @@ local boot = C.BOOT_TIME
 local autostart = false
 local crash_debug = false
 local leap_debug = false
+local finish_debug = false
 local spot = nil                 -- debug: straight|hairpin|crest (screenshots)
 local seed = (millis() % 100000) + 1
 for i = 1, #args do
   if args[i] == "autostart" then autostart = true end
   if args[i] == "crash" then crash_debug = true end
   if args[i] == "leap" then leap_debug = true end
+  if args[i] == "finish" then finish_debug = true end
   if args[i] == "seed" and tonumber(args[i + 1]) then
     seed = math.floor(tonumber(args[i + 1]))
   end
@@ -68,6 +70,7 @@ local race_time = 0              -- sim seconds this run
 local laps_done = 0
 local best = 0                   -- best time for this seed (0 = none set)
 local last_is_best = false
+local finish_delta = 0           -- seconds slower than best (finish card)
 local ui_time = 0                -- accumulated update dt (popup clock)
 local boing_until = -1
 local splash_until = -1
@@ -78,6 +81,38 @@ local river_probe = 0            -- frames left before reading shader.ok
 local function center_text(s, y, col)
   screen.color = col
   screen.text((C.W - textwidth(s)) / 2, y, s)
+end
+
+-- big timer face: shadow-doubled text (font.use() is queued and lags
+-- a frame -- jet2026 notes -- so mid-draw font switching is unreliable;
+-- a doubled strike reads big/bold without touching the font book)
+local function center_text_big(s, y, col)
+  local x = (C.W - textwidth(s)) / 2
+  screen.color = colors.black
+  screen.text(x + 2, y + 2, s)
+  screen.color = col
+  screen.text(x, y, s)
+end
+
+-- dark card with a white border on the screen layer
+local function panel(x, y, w, h)
+  screen.color = 0xE6101018
+  screen.rectangle(x, y, w, h, true)
+  screen.color = colors.white
+  screen.rectangle(x, y, w, h, false)
+end
+
+-- countdown lamps: lit count follows cd_t; all green during GO flash
+local function draw_lamps(lit, green)
+  for i = 1, 3 do
+    local x = C.W / 2 + (i - 2) * 36
+    local on = i <= lit
+    screen.color = on and (green and colors.green or colors.red)
+      or 0xFF444444
+    screen.circle(x, 104, 11, true)
+    screen.color = colors.white
+    screen.circle(x, 104, 11, false)
+  end
 end
 
 local function fmt_time(t)
@@ -151,6 +186,7 @@ end
 
 local function finish_race()
   last_is_best = (best == 0 or race_time < best)
+  finish_delta = (not last_is_best and best > 0) and (race_time - best) or 0
   if last_is_best then
     save("best_" .. seed, race_time)
     best = race_time
@@ -207,7 +243,13 @@ local function boot_world()
   shader.load("water.frag")      -- queued; shader.ok probed a few frames on
   river_probe = 3
   world.enable = true
-  if autostart then
+  if finish_debug then
+    if best == 0 then best = 44.168 end
+    race_time = 47.382
+    last_is_best = false
+    finish_delta = race_time - best
+    state = "finish"
+  elseif autostart then
     reset_race()
   else
     state = "menu"
@@ -389,6 +431,7 @@ function draw()
   -- screen layer HUD (never rotates/shakes)
   screen.clear()
   if state == "menu" then
+    panel(30, 44, C.W - 60, 150)
     center_text("CARS - TIME TRIAL", 60, colors.white)
     center_text("press SPACE / ENTER to race", 90, colors.yellow)
     if best > 0 then
@@ -396,17 +439,21 @@ function draw()
     end
     center_text("X gas  C brake  arrows steer", 132, colors.white)
     center_text("P pause  ESC menu", 154, colors.gray)
+    center_text('car mesh by scailman, CC-BY-4.0', C.H - 52, colors.gray)
   elseif state == "countdown" then
-    center_text(fmt_time(race_time), 16, colors.white)
-    center_text(tostring(math.max(1, math.ceil(cd_t))), 280, colors.yellow)
+    center_text_big(fmt_time(race_time), 10, colors.white)
+    local lit = clamp(4 - math.ceil(cd_t), 1, 3)
+    draw_lamps(lit, false)
+    panel(C.W / 2 - 34, 252, 68, 58)
+    center_text_big(tostring(math.max(1, math.ceil(cd_t))), 268, colors.yellow)
   elseif state == "race" then
-    center_text(fmt_time(race_time), 16, colors.white)
-    center_text(math.floor(math.abs(sim.v) * 0.36) .. " km/h", 38, colors.white)
+    center_text_big(fmt_time(race_time), 10, colors.white)
+    center_text(math.floor(math.abs(sim.v) * 0.36) .. " km/h", 48, colors.white)
     local slope_word = sim.slope > 0.02 and "UPHILL"
       or (sim.slope < -0.02 and "DOWNHILL" or "FLAT")
-    center_text(string.format("H %+.0fm %s", sim.h, slope_word), 58, colors.white)
+    center_text(string.format("H %+.0fm %s", sim.h, slope_word), 68, colors.white)
     if sim.on_grass then
-      center_text("GRASS!", 78, colors.yellow)
+      center_text("GRASS!", 88, colors.yellow)
     end
     -- height bar (right edge, under the minimap seed label)
     local hb_x, hb_y, hb_h = C.W - 34, 220, 120
@@ -419,6 +466,7 @@ function draw()
     screen.color = colors.gray
     screen.text(hb_x + 2, hb_y - 14, "H")
     if go_flash > 0 then
+      draw_lamps(3, true)
       center_text("GO!", 280, colors.green)
     end
     -- lap progress bar along the bottom
@@ -429,22 +477,33 @@ function draw()
     screen.color = colors.green
     screen.rectangle(bx, C.H - 34,
       math.floor(bw * clamp(sim.s / track.L, 0, 1)), 12, true)
-    -- river marker on the progress bar (blue tick: the leap)
+    -- river marker on the progress bar (blue band: the water,
+    -- gold tick just before it: the ramp lip)
     screen.color = colors.blue
     screen.rectangle(
       bx + math.floor(bw * track.river_s / track.L),
       C.H - 40,
       math.max(2, math.floor(bw * C.RIVER_W / track.L)), 4, true)
+    screen.color = colors.gold
+    screen.rectangle(
+      bx + math.floor(bw * track.lip_s / track.L),
+      C.H - 41,
+      3, 6, true)
   elseif state == "finish" then
-    center_text("FINISH!", 200, colors.yellow)
-    center_text("TIME  " .. fmt_time(race_time), 240, colors.white)
+    panel(60, 176, C.W - 120, 196)
+    center_text("FINISH!", 196, colors.yellow)
+    center_text_big(fmt_time(race_time), 224, colors.white)
     if last_is_best then
-      center_text("NEW BEST!", 266, colors.green)
+      center_text("NEW BEST!", 272, colors.green)
     else
-      center_text("BEST  " .. fmt_time(best), 266, colors.white)
+      center_text("BEST  " .. fmt_time(best), 272, colors.white)
+      if finish_delta > 0 then
+        center_text(string.format("+%.3fs vs best", finish_delta),
+          292, colors.yellow)
+      end
     end
-    center_text("SPACE retry   R new track", 310, colors.white)
-    center_text("ESC menu", 332, colors.gray)
+    center_text("SPACE retry   R new track", 322, colors.white)
+    center_text("ESC menu", 344, colors.gray)
   end
 
   if ui_time < boing_until then
@@ -454,11 +513,14 @@ function draw()
     center_text("SPLASH!", C.ANCHOR_Y - 96, colors.skyblue)
   end
   if paused then
-    center_text("PAUSED", 300, colors.yellow)
+    panel(C.W / 2 - 110, 272, 220, 60)
+    center_text("PAUSED", 292, colors.yellow)
+    center_text("P resume", 312, colors.white)
   end
 
-  -- whole-circuit minimap (Phase 2 debug draw; Phase 7 polishes it)
-  if track then
+  -- whole-circuit minimap (Phase 2 debug draw; Phase 7 polishes it).
+  -- Skipped in menu: the card owns the top of the screen there.
+  if track and state ~= "menu" then
     local bw = math.max(track.maxx - track.minx, 1)
     local bh = math.max(track.maxy - track.miny, 1)
     local sc = math.min(124 / bw, 124 / bh)
@@ -486,6 +548,9 @@ function draw()
     screen.color = colors.blue
     local bx, by = mm(track.river_s)
     screen.circle(bx, by, 3, true)
+    screen.color = colors.gold
+    local lx2, ly2 = mm(track.lip_s)
+    screen.circle(lx2, ly2, 2, true)
     screen.color = colors.yellow
     local cx2, cy2 = mm(sim.s)
     screen.circle(cx2, cy2, 3, true)
