@@ -76,7 +76,8 @@ void main()
     vec2 rel = px - anchor;
     vec2 fwd = vec2(area.z, area.w);
     vec2 rightv = vec2(-area.w, area.z);
-    vec2 q = area.xy + rightv * rel.x - fwd * rel.y;  // ahead = -rel.y
+    // keep ZOOM in sync with cars_const.tyro (world px per screen px)
+    vec2 q = area.xy + (rightv * rel.x - fwd * rel.y) / 0.5;
 
     float t = time;
 

@@ -39,6 +39,7 @@ local autostart = false
 local crash_debug = false
 local leap_debug = false
 local finish_debug = false
+local debug_audio = false
 local spot = nil                 -- debug: straight|hairpin|crest (screenshots)
 local seed = (millis() % 100000) + 1
 for i = 1, #args do
@@ -46,6 +47,7 @@ for i = 1, #args do
   if args[i] == "crash" then crash_debug = true end
   if args[i] == "leap" then leap_debug = true end
   if args[i] == "finish" then finish_debug = true end
+  if args[i] == "audiodebug" then debug_audio = true end
   if args[i] == "seed" and tonumber(args[i + 1]) then
     seed = math.floor(tonumber(args[i + 1]))
   end
@@ -74,6 +76,9 @@ local finish_delta = 0           -- seconds slower than best (finish card)
 local ui_time = 0                -- accumulated update dt (popup clock)
 local boing_until = -1
 local splash_until = -1
+local brake_on = false
+local last_cd_beep = 0
+local engine_handle, engine_on, engine_pitch_cur = nil, false, 0
 local river_shader = false       -- water.frag compiled & in effect?
 local river_probe = 0            -- frames left before reading shader.ok
 
@@ -124,6 +129,38 @@ local function fresh_best()
   best = load("best_" .. seed, 0) or 0
 end
 
+-- engine drone (Phase 8): file loop retuned by speed; idles in
+-- countdown, stopped by menu/finish. Pitch is a file-rate multiplier.
+local function engine_start()
+  if engine_on then return end
+  engine_handle = sound.loopFile("sound/engine.wav", 0.5)
+  engine_on = true
+  engine_pitch_cur = 0
+end
+
+local function engine_stop()
+  if engine_on then
+    sound.loopStop(engine_handle)
+    engine_on, engine_handle = false, nil
+  end
+end
+
+local function engine_update()
+  if not engine_on then return end
+  local rate = paused and 0.5
+    or clamp(0.65 + math.abs(sim.v) / C.VTOP * 0.85, 0.65, 1.5)
+  if math.abs(rate - engine_pitch_cur) > 0.03 then
+    sound.loopPitch(engine_handle, rate)
+    engine_pitch_cur = rate
+  end
+end
+
+local function rumble(strength, secs)
+  if gamepad.count() > 0 then
+    gamepad.vibrate(strength, strength, secs)
+  end
+end
+
 -- debug spot placement (straight|hairpin|crest|climb|descend), applied
 -- after every reset so autostart screenshots land on the named feature
 local function apply_spot()
@@ -154,6 +191,9 @@ end
 local function reset_race()
   Car.reset(sim)
   apply_spot()
+  last_cd_beep = 0
+  brake_on = false
+  engine_start()
   race_time = 0
   laps_done = 0
   last_is_best = false
@@ -191,6 +231,8 @@ local function finish_race()
     save("best_" .. seed, race_time)
     best = race_time
   end
+  engine_stop()
+  music.mml("c4 e4 g4 c5")
   state = "finish"
 end
 
@@ -209,6 +251,7 @@ local function pose_model()
     C.CAR_Z + sim.z_off + h * C.Z_PER_H + sim.air_z)
   model.roll = C.CAR_ROLL + sim.lean * 14 + sim.roll_off
   model.tilt = math.deg(math.atan(slope)) + sim.tilt_off + sim.air_tilt
+  model.glow = (brake_on and state == "race") and "Brake_lights" or false
   if model_sized then
     local sc = 1 + h * C.SCALE_PER_H + sim.air_z * 0.0025
     model.scale = base_scale * sim.scale_mul * sc
@@ -287,11 +330,12 @@ function update(dt)
   end
 
   if keyboard.pressed("p") then paused = not paused end
+  engine_update()
   if paused then return end
 
   -- decor sprites + exhaust bubbles ride the rotating world / clock
   if track and decor_sprites then
-    local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y)
+    local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y, C.ZOOM)
     Render.place_decor(track, tr, decor_sprites, C.W, C.H)
   end
   if exhaust then
@@ -300,7 +344,7 @@ function update(dt)
       puff_timer = puff_timer - dt
       if puff_timer <= 0 then
         Render.cough(exhaust, C.ANCHOR_X + sim.u * 0.18,
-          C.ANCHOR_Y + 36, sim.v, bubble_rng)
+          C.ANCHOR_Y + 20, sim.v * C.ZOOM, bubble_rng)
         puff_timer = 2 + bubble_rng() * 2
       end
     end
@@ -315,11 +359,18 @@ function update(dt)
   if state == "countdown" then
     pose_model()
     if keyboard.pressed("escape") then
+      engine_stop()
       state = "menu"
       return
     end
     cd_t = cd_t - dt
+    local n = math.ceil(cd_t)
+    if n ~= last_cd_beep and n >= 1 and n <= 3 then
+      sound.play("sound/beep.wav", 0.7)
+      last_cd_beep = n
+    end
     if cd_t <= 0 then
+      sound.play("sound/go.wav", 0.9)
       state = "race"
       race_time = 0
       go_flash = 0.6
@@ -344,17 +395,19 @@ function update(dt)
   -- race
   if go_flash > 0 then go_flash = go_flash - dt end
   if keyboard.pressed("escape") then
+    engine_stop()
     state = "menu"
     return
   end
 
   local inp = leap_debug and { steer = 0, gas = true, brake = false }
     or Input.read()
+  brake_on = inp.brake
   if inp.gas and not last_gas then
     -- throttle blip: the engine coughs (§3.8)
     if exhaust then
       Render.cough(exhaust, C.ANCHOR_X + sim.u * 0.18,
-        C.ANCHOR_Y + 36, sim.v, bubble_rng)
+        C.ANCHOR_Y + 20, sim.v * C.ZOOM, bubble_rng)
     end
     puff_timer = math.max(puff_timer, 1.2)
   end
@@ -366,24 +419,34 @@ function update(dt)
   for i = 1, #sim.events do
     local ev = sim.events[i]
     if ev.type == "boing" then
+      sound.play("sound/boing.wav", clamp(0.5 + ev.impact / 600, 0.5, 1))
+      rumble(0.7, 0.18)
       boing_until = ui_time + 0.7
       particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y, 12,
         { color = "white", speed = 170, life = 0.5, size = 4, layer = 1000 })
       if exhaust then
         Render.cough(exhaust, C.ANCHOR_X + sim.u * 0.18,
-          C.ANCHOR_Y + 36, sim.v, bubble_rng)
+          C.ANCHOR_Y + 20, sim.v * C.ZOOM, bubble_rng)
       end
       world.shake(2.5)
+    elseif ev.type == "launch" then
+      sound.play("sound/whoosh.wav", 0.5)
     elseif ev.type == "splash" then
+      sound.play("sound/splash.wav", 0.9)
+      rumble(0.5, 0.25)
       splash_until = ui_time + 0.9
       particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y, 16,
         { color = "skyblue", speed = 180, life = 0.6, size = 4, layer = 1000 })
       world.shake(3)
     elseif ev.type == "land" then
+      sound.play("sound/thud.wav", 0.8)
+      rumble(0.35, 0.12)
       particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y + 14, 8,
         { color = "gray", speed = 90, life = 0.4, size = 4, layer = 1000 })
       world.shake(1.6)
     elseif ev.type == "bump" then
+      sound.play("sound/bump.wav", 0.5)
+      rumble(0.3, 0.1)
       world.shake(1.2)
     elseif ev.type == "lap" then
       laps_done = laps_done + 1
@@ -421,7 +484,7 @@ function draw()
       shader.area = { wx - math.sin(wh) * sim.u, wy + math.cos(wh) * sim.u,
                       math.cos(wh), math.sin(wh) }
     end
-    local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y)
+    local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y, C.ZOOM)
     Render.draw_road(track, C, tr, river_shader, ui_time)
   else
     canvas.color = colors.green
@@ -468,6 +531,12 @@ function draw()
     if go_flash > 0 then
       draw_lamps(3, true)
       center_text("GO!", 280, colors.green)
+    end
+    if debug_audio then
+      screen.color = colors.gray
+      screen.text(8, C.H - 52, "eng " .. tostring(engine_on)
+        .. " pitch " .. string.format("%.2f", engine_pitch_cur)
+        .. " glow " .. tostring(model and model.glow))
     end
     -- lap progress bar along the bottom
     local bw = 280

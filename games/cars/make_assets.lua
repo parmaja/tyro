@@ -55,6 +55,9 @@ sound.generate(SFX .. "thud.wav", 90, 180, "sine", 0.6)
 sound.generate(SFX .. "whoosh.wav", 300, 320, "sweep", 0.4)
 sound.generate(SFX .. "beep.wav", 880, 130, "sine", 0.45)
 sound.generate(SFX .. "go.wav", 1320, 320, "sine", 0.5)
+-- engine drone loop: 60 Hz square x 0.5 s = exactly 30 cycles, so the
+-- loop point is click-free; Phase 8 retunes it with loopPitch by speed
+sound.generate(SFX .. "engine.wav", 60, 500, "square", 0.3)
 
 print("Cars assets generated with Tyro (sprites/*.png, sound/*.wav)")
 exit()

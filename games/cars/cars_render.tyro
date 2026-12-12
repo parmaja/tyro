@@ -18,18 +18,19 @@ local M = {}
 --   tr.px(wx, wy)        world point -> screen point
 --   tr.su(s, u)          track-space point -> screen point
 --   tr.carx/cary, tr.fx/fy (fwd), tr.rx/ry (right), tr.ax/ay
-function M.transform(T, s, u, ax, ay)
+function M.transform(T, s, u, ax, ay, zoom)
+  zoom = zoom or 1
   local cx, cy, h = T.at(s)
   local fx, fy = math.cos(h), math.sin(h)
   local rx, ry = -fy, fx
   local carx, cary = cx + rx * u, cy + ry * u
   local tr = { carx = carx, cary = cary, fx = fx, fy = fy, rx = rx, ry = ry,
-               ax = ax, ay = ay, head = h, s = s, u = u }
+               ax = ax, ay = ay, head = h, s = s, u = u, zoom = zoom }
   function tr.px(wx, wy)
     local dx, dy = wx - carx, wy - cary
     local ahead = dx * fx + dy * fy
     local side = dx * rx + dy * ry
-    return ax + side, ay - ahead
+    return ax + side * zoom, ay - ahead * zoom
   end
   function tr.su(ss, uu)
     local x, y, hh = T.at(ss)
@@ -148,7 +149,7 @@ function M.draw_road(T, C, tr, shader_on, time_s)
     local t = T.tufts[i]
     local sx, sy = tr.px(t.x, t.y)
     if sx >= -6 and sx <= W + 6 and sy >= -6 and sy <= H + 6 then
-      canvas.circle(sx, sy, 3, true)
+      canvas.circle(sx, sy, 2, true)
     end
   end
 
@@ -279,21 +280,21 @@ function M.place_decor(T, tr, h, W, H)
       local spr = h.trees[h.counts.tree]
       if spr then
         spr.visible = on
-        if on then show_at(spr, sx, sy, ((d.r or 16) * 2.6) / 48) end
+        if on then show_at(spr, sx, sy, ((d.r or 16) * 2.6) / 48 * (tr.zoom or 1)) end
       end
     elseif d.kind == "rock" then
       h.counts.rock = h.counts.rock + 1
       local spr = h.rocks[h.counts.rock]
       if spr then
         spr.visible = on
-        if on then show_at(spr, sx, sy, ((d.r or 20) * 2.2) / 40) end
+        if on then show_at(spr, sx, sy, ((d.r or 20) * 2.2) / 40 * (tr.zoom or 1)) end
       end
     elseif d.kind == "sign" then
       h.counts.sign = h.counts.sign + 1
       local spr = h.signs[h.counts.sign]
       if spr then
         spr.visible = on
-        if on then show_at(spr, sx, sy - 10, 1.0) end
+        if on then show_at(spr, sx, sy - 10 * (tr.zoom or 1), 1.0 * (tr.zoom or 1)) end
       end
     end
   end
@@ -339,7 +340,7 @@ function M.cough(pool, x, y, car_speed, rngfn)
       b.life = 1.4 + rngfn() * 0.6
       b.x = x + (rngfn() - 0.5) * 20
       b.y = y + (rngfn() - 0.5) * 6
-      b.drift = 26 + math.abs(car_speed) * 0.4 + rngfn() * 14
+      b.drift = 13 + math.abs(car_speed) * 0.4 + rngfn() * 7   -- zoomed-out px/s
       b.phase = rngfn() * 6.28
       b.spr.visible = true
     end
@@ -359,7 +360,7 @@ function M.update_exhaust(pool, dt)
         b.x = b.x + math.sin(b.t * 3 + b.phase) * 9 * dt
         b.spr.x = b.x
         b.spr.y = b.y
-        b.spr.scale = (14 + 28 * t01) / 96
+        b.spr.scale = (7 + 14 * t01) / 96   -- bubbles halve with the zoom
         b.spr.alpha = math.floor(150 * (1 - t01))
       end
     end

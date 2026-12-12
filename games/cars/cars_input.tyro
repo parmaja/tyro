@@ -13,14 +13,29 @@ local M = {}
 
 M.NEUTRAL = { steer = 0, gas = false, brake = false }
 
+local PAD_DEAD = 0.2
+
+local function pad_axis(name)
+  local v = gamepad.axis(name)
+  if math.abs(v) < PAD_DEAD then return 0 end
+  local s = v > 0 and 1 or -1
+  return s * ((math.abs(v) - PAD_DEAD) / (1 - PAD_DEAD))
+end
+
 function M.read()
   local steer = 0
   if keyboard.down("left") then steer = steer - 1 end
   if keyboard.down("right") then steer = steer + 1 end
+  if gamepad.down("dpad_left") then steer = steer - 1 end
+  if gamepad.down("dpad_right") then steer = steer + 1 end
+  steer = steer + pad_axis("leftx")
+  steer = clamp(steer, -1, 1)
   return {
     steer = steer,
-    gas = keyboard.down("x") or keyboard.down("up"),
-    brake = keyboard.down("c") or keyboard.down("down"),
+    gas = keyboard.down("x") or keyboard.down("up")
+      or gamepad.down("rt") or gamepad.axis("rtrigger") > 0.3,
+    brake = keyboard.down("c") or keyboard.down("down")
+      or gamepad.down("lt") or gamepad.axis("ltrigger") > 0.3,
   }
 end
 

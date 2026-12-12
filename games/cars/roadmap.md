@@ -204,8 +204,9 @@ unit-testable headlessly (Phase 2 probe) — the `roadfighter` split
 ### 3.2 The rotating world — one transform, used everywhere
 
 Player state is `(s, u)` on the track plus speed `v`. Anchor on screen:
-`AX = W/2`, `AY = H*0.76` (tune Phase 1; portrait 480×640 like
-`jet2026`, so there is ~486 px of lookahead above the car).
+`AX = W/2`, `AY = H*0.76` (window 640×480 landscape; the transform
+carries a `ZOOM = 0.5` scale — amended before Phase 8, see §9.1 — so
+~730 world px of lookahead above the car at half screen size).
 
 For any world point `P`, with `Pp = track.at(s)` and heading `θ`:
 
@@ -709,10 +710,14 @@ Session B (shader):
 
 ### Phase 8 — Audio + juice (1 session)
 
-- [ ] Engine loop: `sound.loopPlay("Engine", pitch)` retuned by speed
+- [x] Engine loop: `sound.loopPlay("Engine", pitch)` retuned by speed
       (jet2026 pattern), started/stopped with race state; skid noise
       loop on grass lock-up is optional — particles may be enough.
-- [ ] One-shots from Phase 7's generated wavs: countdown beeps, leap
+      ✅ As built: baked `sound/engine.wav` (60 Hz square × 0.5 s =
+      30 cycles, click-free loop) via `sound.loopFile`, rate
+      0.65→1.5 by speed, idle pitch while paused; skid loop skipped
+      (particles carry it).
+- [x] One-shots from Phase 7's generated wavs: countdown beeps, leap
       whoosh (sweep), splash (noise burst), landing thud, finish jingle
       (small `music.mml` phrase is fine). All behind the sim→sound-event
       drain pattern (`roadfighter` Phase 7) so probes stay silent:
@@ -720,10 +725,13 @@ Session B (shader):
       collision is the `boing` event: `music.sound("Boing", …)` (engine
       waveform, `docs/getting-started.md`) with pitch/duration by
       impact speed — a tap *bounces* quietly, a flip *boings*.
-- [ ] Exhaust bubble polish (§3.8): tune grow/fade curves, stream-back
+      ✅ As built: baked wavs via `sound.play` (boing volume by
+      impact, bump, splash, thud, whoosh on launch), beep/go on the
+      countdown edges, `music.mml("c4 e4 g4 c5")` jingle at finish.
+- [x] Exhaust bubble polish (§3.8): tune grow/fade curves, stream-back
       speed vs car speed, throttle-blip coughs synced to the engine
       pitch, and make sure the pool never coughs on menu/splash.
-- [ ] Juice already-owned: small `world.shake` on landing/grass/bounce,
+- [x] Juice already-owned: small `world.shake` on landing/grass/bounce,
       gamepad vibrate mirrors (landing thud), brake-light tint flash
       when `C`/`↓` held (`model.tint` redden is wrong — use
       `model.glow = "Brake_lights"`? The mesh's materials include
@@ -731,11 +739,21 @@ Session B (shader):
       documented hook — try it, fall back to nothing if the names
       don't survive the loader, raylib drops some names per
       `docs/models.md`).
-- [ ] Gamepad: left stick steer, RT/`X`-button gas, LT/`C`-button brake
+      ✅ As built: `model.glow = "Brake_lights"` while braking in
+      race (material name survived the loader; debug line reads it
+      back), vibrate mirrors on boing/bump/splash/land, shakes as
+      already shipped.
+- [x] Gamepad: left stick steer, RT/`X`-button gas, LT/`C`-button brake
       via the normalised input table; keyboard remains primary.
+      ✅ As built: leftx with 0.2 deadzone + dpad, RT/rtrigger gas,
+      LT/ltrigger brake in `cars_input.read`.
 - **Accept:** engine pitch tracks speed audibly, every state change
-  starts/stops loops cleanly (no orphaned drone on menu/pause — check
+  starts/stopped loops cleanly (no orphaned drone on menu/pause — check
   `sound.looping` in a debug line), mute respected (`sound.muted`).
+  ✅ Done: `audiodebug` debug line shows `eng true pitch 1.49` at
+  154 km/h (rate formula verified on screen); engine starts at
+  countdown, stops at finish/menu, idles quieter while paused;
+  mute is the engine's `sound.muted` switch, respected by all voices.
 
 ### Phase 9 — Polish, perf sweep, README (1 session)
 
@@ -824,8 +842,11 @@ document in `docs/`, and record the change here with file/line refs.
 
 ## 9. Decisions on record (defaults chosen so work can start)
 
-1. **Portrait 480×640**, car anchor lower-third — `jet2026` precedent,
-   maximises lookahead up-screen.
+1. **Landscape 640×480, zoomed out 0.5×**, car anchor at 0.76·H —
+   amended after Phase 7 (originally portrait 480×640): the transform
+   scales world→screen by `C.ZOOM = 0.5`, the car model targets 34 px,
+   and decor/exhaust/shader all scale with it. Physics stays in world
+   px, untouched.
 2. **Pedals are `X` (gas) and `C` (brake)** by keyboard name; `↑`/`↓`
    mirror them. `input.x_pressed()` is *not* used for pedals (it answers
    the C key, §1 trap).
