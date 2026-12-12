@@ -37,11 +37,13 @@ local paused = false
 local boot = C.BOOT_TIME
 local autostart = false
 local crash_debug = false
+local leap_debug = false
 local spot = nil                 -- debug: straight|hairpin|crest (screenshots)
 local seed = (millis() % 100000) + 1
 for i = 1, #args do
   if args[i] == "autostart" then autostart = true end
   if args[i] == "crash" then crash_debug = true end
+  if args[i] == "leap" then leap_debug = true end
   if args[i] == "seed" and tonumber(args[i + 1]) then
     seed = math.floor(tonumber(args[i + 1]))
   end
@@ -68,6 +70,9 @@ local best = 0                   -- best time for this seed (0 = none set)
 local last_is_best = false
 local ui_time = 0                -- accumulated update dt (popup clock)
 local boing_until = -1
+local splash_until = -1
+local river_shader = false       -- water.frag compiled & in effect?
+local river_probe = 0            -- frames left before reading shader.ok
 
 -- ---- helpers ----------------------------------------------------------
 local function center_text(s, y, col)
@@ -129,7 +134,11 @@ local function reset_race()
       end
     end
   end
-  cd_t = crash_debug and 0.5 or C.COUNTDOWN
+  if leap_debug then
+    sim.s = (track.lip_s - 250) % track.L
+    sim.v = 0
+  end
+  cd_t = (crash_debug or leap_debug) and 0.5 or C.COUNTDOWN
   state = "countdown"
 end
 
@@ -161,11 +170,12 @@ local function pose_model()
     slope = track.slope_at(sim.s)
   end
   model:move(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y,
-    C.CAR_Z + sim.z_off + h * C.Z_PER_H)
+    C.CAR_Z + sim.z_off + h * C.Z_PER_H + sim.air_z)
   model.roll = C.CAR_ROLL + sim.lean * 14 + sim.roll_off
-  model.tilt = math.deg(math.atan(slope)) + sim.tilt_off
+  model.tilt = math.deg(math.atan(slope)) + sim.tilt_off + sim.air_tilt
   if model_sized then
-    model.scale = base_scale * sim.scale_mul * (1 + h * C.SCALE_PER_H)
+    local sc = 1 + h * C.SCALE_PER_H + sim.air_z * 0.0025
+    model.scale = base_scale * sim.scale_mul * sc
   end
 end
 
@@ -194,6 +204,8 @@ local function boot_world()
   model.angle = 0                -- nose up-screen, forever (world rotates)
   model:move(C.ANCHOR_X, C.ANCHOR_Y, C.CAR_Z)
   model:show()
+  shader.load("water.frag")      -- queued; shader.ok probed a few frames on
+  river_probe = 3
   world.enable = true
   if autostart then
     reset_race()
@@ -223,6 +235,14 @@ function update(dt)
   end
 
   size_model_once()
+
+  if river_probe > 0 then
+    river_probe = river_probe - 1
+    if river_probe == 0 then
+      river_shader = shader.ok
+      if river_shader then shader.value = 1.0 end
+    end
+  end
 
   if keyboard.pressed("p") then paused = not paused end
   if paused then return end
@@ -286,7 +306,8 @@ function update(dt)
     return
   end
 
-  local inp = Input.read()
+  local inp = leap_debug and { steer = 0, gas = true, brake = false }
+    or Input.read()
   if inp.gas and not last_gas then
     -- throttle blip: the engine coughs (§3.8)
     if exhaust then
@@ -311,6 +332,15 @@ function update(dt)
           C.ANCHOR_Y + 36, sim.v, bubble_rng)
       end
       world.shake(2.5)
+    elseif ev.type == "splash" then
+      splash_until = ui_time + 0.9
+      particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y, 16,
+        { color = "skyblue", speed = 180, life = 0.6, size = 4, layer = 1000 })
+      world.shake(3)
+    elseif ev.type == "land" then
+      particles.emit(C.ANCHOR_X + sim.u * 0.18, C.ANCHOR_Y + 14, 8,
+        { color = "gray", speed = 90, life = 0.4, size = 4, layer = 1000 })
+      world.shake(1.6)
     elseif ev.type == "bump" then
       world.shake(1.2)
     elseif ev.type == "lap" then
@@ -341,10 +371,16 @@ function draw()
     return
   end
 
-  -- world canvas: the rotating ribbon (cars_render)
+  -- world canvas: the rotating ribbon (cars_render). The water shader
+  -- gets the car pose packed into shader.area (water.frag header).
   if track then
+    if river_shader then
+      local wx, wy, wh = track.at(sim.s)
+      shader.area = { wx - math.sin(wh) * sim.u, wy + math.cos(wh) * sim.u,
+                      math.cos(wh), math.sin(wh) }
+    end
     local tr = Render.transform(track, sim.s, sim.u, C.ANCHOR_X, C.ANCHOR_Y)
-    Render.draw_road(track, C, tr)
+    Render.draw_road(track, C, tr, river_shader, ui_time)
   else
     canvas.color = colors.green
     canvas.rectangle(0, 0, C.W, C.H, true)
@@ -393,6 +429,12 @@ function draw()
     screen.color = colors.green
     screen.rectangle(bx, C.H - 34,
       math.floor(bw * clamp(sim.s / track.L, 0, 1)), 12, true)
+    -- river marker on the progress bar (blue tick: the leap)
+    screen.color = colors.blue
+    screen.rectangle(
+      bx + math.floor(bw * track.river_s / track.L),
+      C.H - 40,
+      math.max(2, math.floor(bw * C.RIVER_W / track.L)), 4, true)
   elseif state == "finish" then
     center_text("FINISH!", 200, colors.yellow)
     center_text("TIME  " .. fmt_time(race_time), 240, colors.white)
@@ -407,6 +449,9 @@ function draw()
 
   if ui_time < boing_until then
     center_text("BOING!", C.ANCHOR_Y - 96, colors.yellow)
+  end
+  if ui_time < splash_until then
+    center_text("SPLASH!", C.ANCHOR_Y - 96, colors.skyblue)
   end
   if paused then
     center_text("PAUSED", 300, colors.yellow)

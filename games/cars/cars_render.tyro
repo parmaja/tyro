@@ -69,7 +69,72 @@ end
 -- M.draw_road(T, C, tr): grass, tufts, asphalt ribbon, kerbs, edge
 -- lines, centre dashes, chequered start line. Canvas layer only --
 -- decor sprites and the car model draw above it.
-function M.draw_road(T, C, tr)
+local WATER_COL = 0xFFB46E02      -- river blue (b >> r,g: the shader mask)
+local BANK_COL = 0xFF90C2E0       -- sand banks
+local RAMP_A = 0xFF5D4037
+local RAMP_B = 0xFF795548
+
+-- River band + banks + launch ramp (+ chevrons). The water itself is
+-- animated by water.frag when it compiled (shader_on), else by the
+-- hand-drawn fallback strokes below (§3.5). Called inside draw_road
+-- after the ribbon so water covers road+kerbs in the band.
+local function draw_river(T, C, tr, shader_on, time_s, W, H)
+  local rs = T.river_s
+  local half_w = C.RIVER_W / 2
+  local span = C.ROAD_HALF + C.RIVER_BANK
+  local s0, s1 = rs - half_w, rs + half_w
+  for s = s0, s1 - 1, 10 do
+    local ax1, ay1 = tr.su(s, -span)
+    local bx1, by1 = tr.su(s, span)
+    local cx1, cy1 = tr.su(s + 10, span)
+    local dx1, dy1 = tr.su(s + 10, -span)
+    quad(ax1, ay1, bx1, by1, cx1, cy1, dx1, dy1, WATER_COL, W, H)
+  end
+  -- sand banks just outside the water edges
+  for _, e in ipairs({ { s0 - 12, s0 }, { s1, s1 + 12 } }) do
+    local ax1, ay1 = tr.su(e[1], -span)
+    local bx1, by1 = tr.su(e[1], span)
+    local cx1, cy1 = tr.su(e[2], span)
+    local dx1, dy1 = tr.su(e[2], -span)
+    quad(ax1, ay1, bx1, by1, cx1, cy1, dx1, dy1, BANK_COL, W, H)
+  end
+  -- wooden launch ramp ending at the lip
+  local lip = T.lip_s
+  local ramp_half = C.ROAD_HALF - 18
+  local plank = 0
+  for s = lip - C.RAMP_LEN, lip - 1, 11 do
+    local col = (plank % 2 == 0) and RAMP_A or RAMP_B
+    local ax1, ay1 = tr.su(s, -ramp_half)
+    local bx1, by1 = tr.su(s, ramp_half)
+    local cx1, cy1 = tr.su(s + 11, ramp_half)
+    local dx1, dy1 = tr.su(s + 11, -ramp_half)
+    quad(ax1, ay1, bx1, by1, cx1, cy1, dx1, dy1, col, W, H)
+    plank = plank + 1
+  end
+  -- yellow chevrons pointing up the ramp
+  canvas.color = colors.gold
+  for k = 1, 3 do
+    local sc = lip - C.RAMP_LEN + k * 14
+    local ax1, ay1 = tr.su(sc + 5, 0)
+    local bx1, by1 = tr.su(sc - 5, -30)
+    local cx1, cy1 = tr.su(sc - 5, 30)
+    canvas.triangle(ax1, ay1, bx1, by1, cx1, cy1, true)
+  end
+  if not shader_on then
+    -- fallback: animated flow strokes (downstream = across the band)
+    canvas.color = 0xFFE1F5FE
+    for i = 0, 13 do
+      local u = -span + ((time_s * 46 + i * 41) % (2 * span))
+      for _, s in ipairs({ rs - 42, rs - 14, rs + 14, rs + 42 }) do
+        local ax1, ay1 = tr.su(s, u)
+        local bx1, by1 = tr.su(s + 14, u + 12)
+        canvas.line(ax1, ay1, bx1, by1, 2)
+      end
+    end
+  end
+end
+
+function M.draw_road(T, C, tr, shader_on, time_s)
   local W, H = C.W, C.H
   local half = C.ROAD_HALF
   local kerb = C.KERB_W
@@ -146,6 +211,8 @@ function M.draw_road(T, C, tr)
     pCx, pCy = Cx2, Cy2
   end
 
+  draw_river(T, C, tr, shader_on, time_s or 0, W, H)
+
   -- chequered start line across the road at s = 0 (16 px band)
   local cells = 8
   for k = 0, cells - 1 do
@@ -172,7 +239,7 @@ local DECOR_LAYER = -5
 function M.make_decor(T, C)
   local ntree = (C and C.TREE_COUNT) or 90
   local nrock = (C and C.ROCK_COUNT) or 35
-  local nsign = (C and C.SIGN_COUNT) or 12
+  local nsign = ((C and C.SIGN_COUNT) or 12) + 4   -- + ramp posts/JUMP sign
   local h = { trees = {}, rocks = {}, signs = {},
               pool = { tree = ntree, rock = nrock, sign = nsign } }
   local function batch(prefix, tex, count)

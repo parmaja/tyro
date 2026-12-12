@@ -104,4 +104,16 @@ C.Z_PER_H = 0.6                  -- model z per world-px of elevation (shadow sl
 C.SCALE_PER_H = 0.0012           -- model scale change per px of elevation
 C.CONTOUR_STEP = 12              -- road contour stripe every this many px of h
 
+-- River + ramp + leap (Phase 6, §3.4)
+C.RIVER_W = 110                  -- water width along s (px)
+C.RIVER_BANK = 140               -- water extends this far past the asphalt edges
+C.RAMP_LEN = 55                  -- launch ramp length before the lip
+C.VMIN_LEAP = 250                -- min speed at the lip to launch (px/s)
+C.LEAP_K = 0.62                  -- leap distance = K * lip speed (px)
+C.LEAP_BOOST = 1.18              -- gas held at the lip multiplies the leap
+C.AIR_ZMAX = 55                  -- peak airborne z (shadow separation)
+C.AIR_TILT = 18                  -- launch pitch up, landing pitch down (deg)
+C.AIR_STEER = 0.25               -- steering authority while airborne
+C.RESPAWN_BACK = 140             -- splash respawn this far before the lip
+
 return C

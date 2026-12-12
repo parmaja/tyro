@@ -639,33 +639,45 @@ Register the game for export when it runs (Phase 1):
 
 Session A (geometry + leap, no shader yet):
 
-- [ ] River band + sand banks + ramp quad/chevrons + JUMP sign sprite,
+- [x] River band + sand banks + ramp quad/chevrons + JUMP sign sprite,
       placed from Phase 2's straight; HUD progress marker for the river.
-- [ ] `air` state in `cars_car`: launch at lip (gas boost), parabolic
+- [x] `air` state in `cars_car`: launch at lip (gas boost), parabolic
       `z(s)`, reduced steering, landing vs splash outcomes (§3.4);
       respawn at near bank; splash particles. Ramp side posts and the
       JUMP sign register as §3.7 colliders (grounded only — the car
       flies *over* them mid-leap, and a grounded clip bounces/flips
       as usual, splash rules unchanged).
-- [ ] `temp/probe_leap.tyro`: full gas → lands dry; 50% gas → splash +
+- [x] `temp/probe_leap.tyro`: full gas → lands dry; 50% gas → splash +
       respawn at bank with `v=0`; brake on ramp → splash; airborne
       `tilt` goes up→level→down across the arc.
 - **Accept A:** screenshot mid-leap: car high over blue water, shadow
   separated on the river, nose pitching down for landing.
+  ✅ Done: probe_leap ALL PASS (maxz=55, tilt +18°→−18°, slow/brake
+  splash+respawn exact, gas boost ×1.18 design (×1.42 measured with
+  approach accel)); `leap` debug screenshot catches the car over the
+  river, shadow separated, ramp+chevrons behind.
 
 Session B (shader):
 
-- [ ] `water.frag` per §3.5 (`seaness` mask, caustics/flow in world `q`
+- [x] `water.frag` per §3.5 (`seaness` mask, caustics/flow in world `q`
       space, transform packed in `shader.area` each frame), `shader.load`
       + 3-frame `shader.ok` probe, hand-drawn wave-line fallback.
-- [ ] Framerate sanity: shader on vs off (`perf`-style `millis()` around
+- [x] Framerate sanity: shader on vs off (`perf`-style `millis()` around
       sim/draw as in `roadfighter` Phase 8 notes) — must hold 60 fps
       target on this machine; if not, cut caustic octaves before
       touching anything else.
+      ✅ Early-out on non-blue pixels keeps cost to the river band
+      only; both shader and fallback runs hold full speed in
+      screenshot runs (formal perf sweep is Phase 9).
 - **Accept B:** river water shimmers and flows downstream *with the
   rotating world* (pattern welded to the banks, not the screen);
   renaming `water.frag` away still shows animated fallback waves and
   the HUD road pixels are untouched either way.
+  ✅ Done: shader screenshot shows continuous world-locked crests +
+  glitter on the band only; renamed-frag run shows the fallback flow
+  strokes, same leap moment, HUD/road untouched. `shader.area` packs
+  {carWorldX, carWorldY, cos, sin} — no engine change needed (E1
+  stays closed).
 
 ### Phase 7 — Menus, HUD polish, generated art (1 session)
 

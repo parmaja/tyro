@@ -40,7 +40,7 @@ function M.new()
     flip = nil, flip_cool = 0,
     roll_off = 0, tilt_off = 0, scale_mul = 1, z_off = 0,
     acc = 0, events = {},
-    air = nil, -- Phase 6
+    air = nil, air_z = 0, air_tilt = 0, -- Phase 6 leap state/pose
   }
 end
 
@@ -134,8 +134,19 @@ local function collide(car, T, C)
   end)
 end
 
+-- splash: back to the near bank before the ramp, speed killed, clock
+-- keeps running (the lost time IS the penalty, §3.4)
+local function splash_respawn(car, T, C)
+  car.s = (T.lip_s - C.RESPAWN_BACK) % T.L
+  car.u = clamp(car.u * 0.3, -70, 70)
+  car.v, car.vu = 0, 0
+  car.air, car.air_z, car.air_tilt = nil, 0, 0
+  car.events[#car.events + 1] = { type = "splash" }
+end
+
 -- one fixed step. Returns nothing; events accumulate in car.events.
 local function step(car, T, C, inp, dt)
+  local prev_s = car.s
   -- elevation at the car (slope gravity + render tilt read these)
   car.h = T.h_at(car.s)
   car.slope = T.slope_at(car.s)
@@ -181,7 +192,9 @@ local function step(car, T, C, inp, dt)
       local taper = 1 - 0.75 * clamp(math.max(car.v, 0) / C.VTOP, 0, 1)
       car.v = math.min(C.VTOP, car.v + C.ACCEL * taper * dt)
     elseif brake then
-      if car.v > 0 then
+      if car.air then
+        car.v = math.max(0, car.v - 150 * dt)   -- air brake = drag only
+      elseif car.v > 0 then
         car.v = math.max(0, car.v - C.BRAKE * dt)
       else
         car.v = math.max(-C.REVERSE_TOP, car.v - C.REVERSE_ACCEL * dt)
@@ -190,17 +203,21 @@ local function step(car, T, C, inp, dt)
       if car.v > 0 then car.v = math.max(0, car.v - C.ENGINE_BRAKE * dt)
       elseif car.v < 0 then car.v = math.min(0, car.v + C.ENGINE_BRAKE * dt) end
     end
-    if car.on_grass then
+    if car.on_grass and not car.air then
       if car.v > 0 then car.v = math.max(0, car.v - C.GRASS_DECEL * dt)
       elseif car.v < 0 then car.v = math.min(0, car.v + C.GRASS_DECEL * dt) end
     end
-    -- slope gravity (§3.3): uphill bleeds speed, downhill gains it;
-    -- overspeed past VTOP (a downhill run) bleeds off gently
-    car.v = car.v - car.slope * C.GRAVITY_K * dt
-    if car.v > C.VTOP then
-      car.v = math.max(C.VTOP, car.v - (car.v - C.VTOP) * 10 * dt)
+    if not car.air then
+      -- slope gravity (§3.3): uphill bleeds speed, downhill gains it;
+      -- overspeed past VTOP (a downhill run) bleeds off gently. The
+      -- river zone is flattened, so air skips this entirely anyway.
+      car.v = car.v - car.slope * C.GRAVITY_K * dt
+      if car.v > C.VTOP then
+        car.v = math.max(C.VTOP, car.v - (car.v - C.VTOP) * 10 * dt)
+      end
     end
     local authority = clamp(math.abs(car.v) / C.STEER_MIN_SPEED, 0, 1)
+      * (car.air and C.AIR_STEER or 1)
     car.vu = car.vu + steer * C.STEER_ACCEL * authority * dt
     local damp = car.on_grass and C.LAT_DAMP_GRASS or C.LAT_DAMP_ROAD
     car.vu = car.vu * math.exp(-damp * dt)
@@ -230,7 +247,44 @@ local function step(car, T, C, inp, dt)
     if sign(car.u) < 0 and car.vu < 0 then car.vu = 0 end
   end
 
-  collide(car, T, C)
+  -- river leap (§3.4): launch at the lip, parabolic arc, land or splash
+  if car.air then
+    car.air.travel = car.air.travel + car.v * dt
+    local p = clamp(car.air.travel / car.air.dist, 0, 1)
+    car.air_z = C.AIR_ZMAX * 4 * p * (1 - p)
+    car.air_tilt = C.AIR_TILT * math.cos(math.pi * p)  -- up, level, down
+    if p >= 1 then
+      local in_water = math.abs(arc_delta(car.s, T.river_s, T.L))
+        < C.RIVER_W / 2 + 4
+        and math.abs(car.u) <= C.ROAD_HALF + C.RIVER_BANK
+      car.air, car.air_z, car.air_tilt = nil, 0, 0
+      if in_water then
+        splash_respawn(car, T, C)
+      else
+        car.events[#car.events + 1] = { type = "land" }
+      end
+    end
+  elseif not car.flip then
+    if car.v > 20 then
+      local dprev = arc_delta(prev_s, T.lip_s, T.L)
+      local dnew = arc_delta(car.s, T.lip_s, T.L)
+      if dprev < 0 and dnew >= 0 and car.v >= C.VMIN_LEAP then
+        local boost = inp.gas or false
+        local dist = C.LEAP_K * car.v * (boost and C.LEAP_BOOST or 1)
+        car.air = { travel = 0, dist = dist, boost = boost }
+        car.air_z, car.air_tilt = 0, C.AIR_TILT
+        car.events[#car.events + 1] = { type = "launch", v = car.v,
+          dist = dist, boost = boost }
+      end
+    end
+    if not car.air
+      and math.abs(arc_delta(car.s, T.river_s, T.L)) < C.RIVER_W / 2
+      and math.abs(car.u) <= C.ROAD_HALF + C.RIVER_BANK then
+      splash_respawn(car, T, C)   -- rolled in too slow / braked on the ramp
+    end
+  end
+
+  if not car.air then collide(car, T, C) end   -- airborne sails over decor
 end
 
 M.step = step

@@ -182,6 +182,8 @@ function M.generate(seed, C)
   end
   local river_s = cum[river_i] + river_win * 0.5
   if river_s > L then river_s = river_s - L end
+  local river_w = C.RIVER_W or 110
+  local lip_s = (river_s - river_w / 2) % L   -- launch lip (ramp ends here)
 
   -- 6. elevation: integer harmonics over the lap (periodic) ------------
   local harm = {
@@ -213,7 +215,7 @@ function M.generate(seed, C)
     seed = seed, n = m, L = L,
     px = px, py = py, cum = cum, seglen = seglen, seg = seg, curv = curv,
     minx = minx, maxx = maxx, miny = miny, maxy = maxy,
-    river_s = river_s, river_curv = river_v,
+    river_s = river_s, river_curv = river_v, lip_s = lip_s,
     harm = harm,
   }
 
@@ -287,6 +289,17 @@ function M.generate(seed, C)
   scatter_into(decor, C.ROCK_COUNT or 35, "rock", 30, 165, C.ROCK_R or 20)
   scatter_into(decor, C.SIGN_COUNT or 12, "sign", 18, 45, C.SIGN_R or 9)
   scatter_into(tufts, C.TUFT_COUNT or 260, "tuft", 8, 420, 0)
+  -- ramp side posts + the JUMP sign are fixed solids (§3.7 colliders;
+  -- the sign renders from the sign pool, posts are small signs too)
+  local function fixed_decor(s, u, kind, radius)
+    local cxp, cyp, h = T.at(s)
+    local rx, ry = -math.sin(h), math.cos(h)
+    decor[#decor + 1] = { s = s % L, u = u, kind = kind, r = radius,
+      x = cxp + rx * u, y = cyp + ry * u }
+  end
+  fixed_decor(lip_s - 4, -(road_half - 4), "sign", C.SIGN_R or 9)
+  fixed_decor(lip_s - 4, road_half - 4, "sign", C.SIGN_R or 9)
+  fixed_decor(lip_s - 330, -(road_half + 30), "sign", C.SIGN_R or 9)
   local function by_s(a, b) return a.s < b.s end
   table.sort(decor, by_s)
   table.sort(tufts, by_s)
