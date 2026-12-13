@@ -520,8 +520,9 @@ type
     //* A red strip at the top of the window while the last script failure is
     //* unfixed. Drawn last so no game layer can hide it; cleared on rerun.
     procedure DrawErrorBanner;
-    //* Full-window dim + "DEBUGGER PAUSED" notice while a DBGp script is
-    //* stopped. Drawn last so no game layer can hide it.
+    //* Small bottom-right badge with a semi-alpha red background while a
+    //* DBGp script is stopped; the frozen scene stays visible behind it.
+    //* Drawn last so no game layer can hide it.
     procedure DrawDebuggerPausedOverlay;
 
     procedure LoadConfig;
@@ -1000,10 +1001,10 @@ begin
           World.Clear;
 
         try
-          {Debugger stop: present a frozen frame but do not advance or redraw
-            the game scene - the overlay below explains the pause. }
-          if not DebuggerStopped then
-          begin
+          //Debugger stop: the scene keeps being presented. The script's
+          //update()/draw() are skipped above, so the frame stays frozen in
+          //state, but the board canvas, sprites and window controls keep
+          //painting every frame; the corner badge marks the pause.
           //world.enable = false: the scene keeps running - the queue drains
           //above, so loads of sprites, textures and models still land - but
           //nothing of the world is presented: the board, sprites, models,
@@ -1107,7 +1108,6 @@ begin
           //The screen canvas is the one layer that survives world.enable =
           //false, so a splash can own the window while the world stays dark.
           Screen.PostDraw;
-          end;
 
           if moShowFPS in Options then
           begin
@@ -2309,22 +2309,32 @@ end;
 procedure TTyroEngine.DrawDebuggerPausedOverlay;
 const
   cTitle = 'DEBUGGER PAUSED';
-  cHint = 'Execution is stopped in the debugger. Resume or detach from the editor to continue.';
-  cPad = 10;
+  cHint = 'Resume or detach to continue.';
+  cPad = 8;
+  cMargin = 12;
 var
-  W, H: Integer;
-  Title: UTF8String;
+  W, H, TitleH, BoxW, BoxH, X, Y: Integer;
 begin
   W := RayLib.GetScreenWidth;
   H := RayLib.GetScreenHeight;
-  { Semi-transparent wash over the frozen frame; the game itself is not drawn
-    while stopped, so this reads as a clean dark panel. }
-  RayLib.DrawRectangle(0, 0, W, H, clBlack.ReplaceAlpha(200));
-  Title := UTF8String(cTitle);
-  RayLib.DrawTextEx(Res.Font.Data, PUTF8Char(Title),
-    Vector2Of(cPad, H div 2 - Res.Font.Height * 2), Res.Font.Height * 2, 0, clYellow);
+  TitleH := Round(Res.Font.Height * 1.5);
+  BoxW := Max(RayLib.MeasureText(cTitle, TitleH),
+    RayLib.MeasureText(cHint, Res.Font.Height)) + cPad * 2;
+  BoxH := TitleH + Res.Font.Height + cPad * 2;
+  //Keep the badge inside the window even on a very narrow one.
+  if BoxW > W - cMargin * 2 then
+    BoxW := W - cMargin * 2;
+  X := W - BoxW - cMargin;
+  if X < cMargin then
+    X := cMargin;
+  Y := H - BoxH - cMargin;
+  { Small corner badge instead of a full-screen wash: the frozen scene behind
+    it (board canvas, window controls) stays visible. }
+  RayLib.DrawRectangle(X, Y, BoxW, BoxH, clRed.ReplaceAlpha(160));
+  RayLib.DrawTextEx(Res.Font.Data, PUTF8Char(UTF8String(cTitle)),
+    Vector2Of(X + cPad, Y + cPad), TitleH, 0, clYellow);
   RayLib.DrawTextEx(Res.Font.Data, PUTF8Char(UTF8String(cHint)),
-    Vector2Of(cPad, H div 2), Res.Font.Height, 0, clWhite);
+    Vector2Of(X + cPad, Y + cPad + TitleH), Res.Font.Height, 0, clWhite);
 end;
 
 procedure TTyroEngine.Start;
