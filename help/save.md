@@ -62,15 +62,18 @@ learn the word "flush".
 `savejson(value, "name")` / `loadjson("name")` remain the do-it-yourself
 pair: any file name, any shape, any folder in the workspace. They share the
 page honestly — if a script rewrites `save.json` with `savejson`, the next
-`load()` reads the truth instead of a stale memory. And the old per-game
-champion file still works beside it:
+`load()` reads the truth instead of a stale memory. The champion file is the
+odd one out: it does **not** live beside the game, it lives in the engine's
+data folder (the `datapath=` config key, or `%APPDATA%\tyro` /
+`~/.local/share/tyro` by default), so a best score follows the player instead
+of the folder:
 
 ```lua
 hi = score.hi_save("cave.hi", score)   -- only writes when it is a new best
 ```
 
-Use `score.hi_*` for a shareable champion file you can mail to a friend,
-`save()` for everything else.
+Use `score.hi_*` for a champion file that persists across installs, `save()`
+for everything else.
 
 ## A few manners worth knowing
 

@@ -16,7 +16,7 @@ aabb(x1, y1, w1, h1,           -- do two boxes overlap? (x, y is each
 ```
 
 ```lua
--- best scores: one small text file per game, kept in the game's own folder
+-- best scores: one small text file per game, kept in the engine's data folder
 local hi = score.hi_load("cave.hi", 0)
 hi = score.hi_save("cave.hi", score)   -- writes only when score beats hi,
                                        -- and answers the best either way
@@ -28,6 +28,13 @@ for _, e in ipairs(score.top("hiscores.txt", 5)) do
 end
 local best = score.best("hiscores.txt")
 ```
+
+Score files live in the engine's **data folder**, not beside the script, so a
+high score survives wherever the game is run from. The folder is the `datapath=`
+config key (relative names are read from the workspace, like `workpath=`); with
+no key it is the user's own data area with a `tyro` subdirectory —
+`%APPDATA%\tyro` on Windows, `~/.local/share/tyro` elsewhere. A name that would
+walk out of that folder is refused, the same way `openfile` guards the workspace.
 
 ```lua
 -- repeatable random, like the engine's rand() but private to you

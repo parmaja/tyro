@@ -614,6 +614,12 @@ type
     Fonts: TTyroFontBook;
     Config: TConfFile;
     WorkPath: utf8string;
+    //Where the engine keeps its own data (high scores today). Taken from the
+    //datapath= config key, resolved against WorkPath like workpath= is; when
+    //the key is absent it falls back to the user's data folder with a `tyro`
+    //subdirectory (%APPDATA%\tyro on Windows, ~/.local/share/tyro elsewhere).
+    //Unlike WorkPath it never follows the running script's folder.
+    DataPath: utf8string;
     //One extra folder `require` may load modules from, on top of the
     //workspace and the app folder. It exists so a script can load modules
     //that live beside *another* script: a game's rules in games/<game>/,
@@ -1877,6 +1883,34 @@ begin
   Font := AShell; //the book keeps owning it; the slot only borrows
 end;
 
+//The fallback data folder when no datapath= is configured: the user's own
+//data area with a `tyro` subdirectory, so games of every project share one
+//place and never write into the game folder. %APPDATA%\tyro on Windows,
+//$XDG_DATA_HOME/tyro (or ~/.local/share/tyro) elsewhere.
+function DefaultDataPath: string;
+var
+  aHome: string;
+begin
+  {$IFDEF MSWINDOWS}
+  aHome := GetEnvironmentVariable('APPDATA');
+  if (aHome = '') then
+    aHome := GetEnvironmentVariable('USERPROFILE');
+  if (aHome = '') then
+    Exit(GetCurrentDir);
+  Result := IncludeTrailingPathDelimiter(aHome) + 'tyro';
+  {$ELSE}
+  aHome := GetEnvironmentVariable('XDG_DATA_HOME');
+  if (aHome = '') then
+  begin
+    aHome := GetEnvironmentVariable('HOME');
+    if (aHome = '') then
+      Exit(GetCurrentDir);
+    aHome := IncludeTrailingPathDelimiter(aHome) + '.local' + PathDelim + 'share';
+  end;
+  Result := IncludeTrailingPathDelimiter(aHome) + 'tyro';
+  {$ENDIF}
+end;
+
 procedure TTyroResources.LoadConfig;
 var
   aConfigFile: string;
@@ -1894,6 +1928,22 @@ begin
     Config.MergeFromFile(aFileNameEx);
   Config.MergeArguments;
   WorkPath := ExpandToPath(Config.ReadString('workpath', WorkPath), WorkPath);
+  //The data folder: datapath= works like workpath= (relative names are read
+  //from WorkPath); without the key the user's own data folder is used, and it
+  //is made right away so the first high score never races the folder.
+  DataPath := Trim(Config.ReadString('datapath', ''));
+  if DataPath <> '' then
+    DataPath := ExpandToPath(DataPath, WorkPath)
+  else
+    DataPath := DefaultDataPath;
+  //Best effort: a datapath= that cannot be made must not stop the engine from
+  //starting; the high-score writers are already best effort, so a missing
+  //folder simply means scores are not stored this session.
+  try
+    ForceDirectories(DataPath);
+  except
+    //ignore: the folder stays missing and saves quietly do nothing
+  end;
   //The extra module root for require(), exactly as typed. It is resolved
   //later, by ModuleRoot, because at this point the script's own folder is
   //not known yet - and a relative --modulepath= should be read the way the

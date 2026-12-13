@@ -584,12 +584,12 @@ type
     //non-input game.* helpers stay here so the Lua table remains a thin
     //binding (see TLuaGame in TyroLua).
     //* Reads the integer kept in AFileName (a plain text file resolved against
-    //* the workspace, so it sits next to the game), or ADefault when the file
+    //* the engine's data folder, Res.DataPath), or ADefault when the file
     //* does not exist or does not hold a number. Backs score.hi_load().
     function LoadHighScore(const AFileName: string; ADefault: Int64): Int64;
     //* Stores AScore in AFileName only when it beats the stored value and
     //* returns the best score, creating the file when it is missing. When the
-    //* path lands outside the workspace the score is not written and AScore
+    //* path lands outside the data folder the score is not written and AScore
     //* is returned as-is. Backs score.hi_save().
     function SaveHighScore(const AFileName: string; AScore: Int64): Int64;
     //* Read a score board (name<TAB>score lines, one per row) and return it
@@ -901,6 +901,7 @@ begin
   //run, so the recovered work is what executes and what the editor opens on.
   RecoverAutosave;
   Log.WriteLn('WorkPath: ' + Res.WorkPath);
+  Log.WriteLn('DataPath: ' + Res.DataPath);
   Options := Options + AOptions;
   Start;
   //The --exit/--screenshot deadlines are measured from now, when the script
@@ -1795,7 +1796,14 @@ end;
 
 function ScoreBoardPath(const AFileName: string): string;
 begin
-  Result := ResolveAndValidatePath(AFileName, Res.WorkPath);
+  //Same home as the high scores (Res.DataPath), same containment rule as
+  //HighScorePath: a name that walks out of the data folder is refused.
+  Result := '';
+  if (AFileName = '') or (Res = nil) or (Res.DataPath = '') then
+    Exit;
+  Result := ExpandToPath(AFileName, Res.DataPath);
+  if not Res.IsPathInside(Result, Res.DataPath) then
+    Result := '';
 end;
 
 function ReadScoreBoard(const AFileName: string; out AEntries: TTyroScoreEntries;
@@ -1813,7 +1821,7 @@ begin
   Full := ScoreBoardPath(AFileName);
   if Full = '' then
   begin
-    AError := 'scores: ''' + AFileName + ''' resolves outside the workspace';
+    AError := 'scores: ''' + AFileName + ''' resolves outside the data folder';
     Exit;
   end;
   if not SysUtils.FileExists(Full) then
@@ -1861,7 +1869,7 @@ begin
   Full := ScoreBoardPath(AFileName);
   if Full = '' then
   begin
-    AError := 'scores: ''' + AFileName + ''' resolves outside the workspace';
+    AError := 'scores: ''' + AFileName + ''' resolves outside the data folder';
     Exit;
   end;
   Lines := TStringList.Create;
@@ -2037,18 +2045,19 @@ begin
   Result := True;
 end;
 
-//A high-score file lives next to the game: relative names are resolved
-//against the script folder (Res.WorkPath, same helper the engine uses for its
-//own paths) and a rooted name is taken as it stands; either way the result
-//must stay inside it, so a script cannot use these helpers to touch
-//arbitrary files. '' when the name is unusable.
+//A high-score file lives in the engine's data folder (Res.DataPath: the
+//datapath= config key, or the user's data folder with a `tyro` subdirectory)
+//so scores survive anywhere the game runs, not just beside the script.
+//Relative names are resolved against it and a rooted name is taken as it
+//stands; either way the result must stay inside it, so a script cannot use
+//these helpers to touch arbitrary files. '' when the name is unusable.
 function HighScorePath(const AFileName: string): string;
 begin
   Result := '';
-  if (AFileName = '') or (Res = nil) then
+  if (AFileName = '') or (Res = nil) or (Res.DataPath = '') then
     Exit;
-  Result := ExpandToPath(AFileName, Res.WorkPath);
-  if not Res.IsPathInsideWorkspace(Result) then
+  Result := ExpandToPath(AFileName, Res.DataPath);
+  if not Res.IsPathInside(Result, Res.DataPath) then
     Result := '';
 end;
 
@@ -2087,7 +2096,7 @@ var
 begin
   Full := HighScorePath(AFileName);
   if Full = '' then
-    Exit(AScore); //cannot write outside the workspace: report, do not store
+    Exit(AScore); //cannot write inside the data folder: report, do not store
   Best := LoadHighScore(AFileName, Low(Int64));
   if (Best <> Low(Int64)) and (Best >= AScore) then
     Exit(Best); //the board already holds a better score
