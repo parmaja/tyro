@@ -3465,6 +3465,13 @@ begin
   //Publish the failure state for the CLI --exit lifecycle: the worker thread
   //reads this after the run and the Engine loop surfaces it as the exit code.
   FLastError := '';
+  //A stop that landed before the chunk started (engine Terminate while the
+  //worker was still in BeforeRun -- e.g. --debug waiting on the DBGp connect)
+  //must not be wiped by the SetReady above. Bail before running the chunk:
+  //the abort hook only reads the status SetReady just reset, so a `while true`
+  //script would otherwise spin forever and --exit would never finish the run.
+  if Stopped then
+    Exit;
   //WriteLn('Run Script');
   //Sleep(1000);
   if FCompiledRef.Ref <> LUA_NOREF then
@@ -3489,13 +3496,15 @@ end;
 
 procedure TLuaScript.Stop;
 begin
+  //Mark the stop first: a concurrent Run checks Stopped right after its SetReady
+  //and must see this flag even if the status write below is preempted.
+  //The engine still owns the console reader until shutdown; releasing it here
+  //races CancelWaiting. Destroy cleans it up after the engine loop is done.
+  inherited;
   //abort the running Lua bytecode: HookCount calls luaL_error when
   //this state's status is terminated, and RunString returns on the next hook tick
   if Lua.State <> nil then
     Lua.SetTerminated;
-  //The engine still owns the console reader until shutdown; releasing it here
-  //races CancelWaiting. Destroy cleans it up after the engine loop is done.
-  inherited;
 end;
 
 // Look up the global AName and pcall it. The caller pushes the arguments (AArgs
