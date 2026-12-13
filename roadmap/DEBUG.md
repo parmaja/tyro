@@ -449,3 +449,20 @@ the debugger is active:
   - **Verified** (`temp/debug_cmd_test.lpr`): 8 checks — on/off toggle, case
     insensitivity, bare-state report, usage path, and registration — `fail=0`.
   - Documented in `docs/console.md`.
+- [x] **Subtask 9 — `--debug` + `--exit` hang fix (2026-12-13).** A top-level
+  `while true` script (e.g. `demos/collision.tyro`) never exited under
+  `--debug --exit:N`: the worker spun forever and `StopScriptThread` waited on
+  it. Two races, neither of them hook overhead:
+  - **Tyro** (`TyroLua.pas`): `Run` calls `Lua.SetReady`, which resets the Lua
+    status the abort hook reads. `--debug` runs `DebuggerStart` (a DBGp connect)
+    in `BeforeRun`, delaying the worker past the main thread's `Terminate`, so
+    `Stop`'s `SetTerminated` landed before `Run` and `SetReady` wiped it. `Run`
+    now bails when a stop is already pending (`Stopped`), and `Stop` marks
+    `FStopRequested` before the status write so that check is race-free.
+  - **miniLua** (`LuaDebuggerHook.pas`): while attached, `TLuaDbgpHook` replaces
+    the base `HookCallback`, hiding the engine's `SetTerminated`. `HandleCount`
+    now also invokes the saved base hook (`FOldHook`) so the status check still
+    runs during a debugged run.
+  - **Verified**: `collision.tyro` exits under `--debug` and without it; an
+    attached run (listener on port 9000) exits at the `--exit` mark; the
+    callback-model physics/trivial probes still exit; `debug` command test 8/8.
