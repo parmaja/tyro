@@ -567,6 +567,56 @@ local function finish_cut()
   end
 end
 
+
+-- ---------------------------------------------------------------------
+-- init(): one-time setup, run by the engine on the main thread with the
+-- world switched off (world.enable is false here). Everything that builds
+-- the scene belongs here, so the first presented frame is the loading card
+-- and not a half-loaded title screen. update() wakes the world once the
+-- boot_timer above has given the queued atlases a moment to land.
+-- ---------------------------------------------------------------------
+function init()
+  -- Gameplay sprites
+  player = make_sprite("player", "img/cutter.sprite")
+  if player then
+    player.layer = 25
+    player.hide()
+  end
+
+  sp_fuse = make_sprite("fuse", "img/fuse.sprite")
+  if sp_fuse then
+    sp_fuse.layer = 28
+    sp_fuse.hide()
+  end
+
+  sp_powerup = make_sprite("powerup", "img/powerups.sprite")
+  if sp_powerup then
+    sp_powerup.layer = 15
+    sp_powerup.hide()
+  end
+
+  for i = 1, 8 do
+    local b = make_sprite("boom" .. i, "img/boom.sprite")
+    if b then
+      b.layer = 30
+      boom_pool[#boom_pool + 1] = {sp = b, active = false, life = 0}
+    end
+  end
+
+  -- Title showcase sprites
+  showcase_cutter = make_sprite("sc_cutter", "img/cutter.sprite")
+  showcase_orb = make_sprite("sc_orb", "img/orb.sprite")
+  showcase_fast = make_sprite("sc_fast", "img/fast_orb.sprite")
+  showcase_boss = make_sprite("sc_boss", "img/boss_core.sprite")
+  showcase_spark = make_sprite("sc_spark", "img/spark.sprite")
+  showcase_powerup = make_sprite("sc_powerup", "img/powerups.sprite")
+  show_title_sprites()
+
+  -- Keep the loading card up for a moment while the queue drains.
+  screen.clear('black')
+  boot_timer = 0.8
+end
+
 -- Update Loop: Input & Simulation
 function update(dt)
   dt = math.min(dt, 0.05) -- clamp dt for stability
@@ -1204,53 +1254,4 @@ function draw()
     screen.alpha = 255
     center_text(H / 2 - 10, "PAUSED - PRESS P TO RESUME", colors.yellow)
   end
-end
-
--- ---------------------------------------------------------------------
--- init(): one-time setup, run by the engine on the main thread with the
--- world switched off (world.enable is false here). Everything that builds
--- the scene belongs here, so the first presented frame is the loading card
--- and not a half-loaded title screen. update() wakes the world once the
--- boot_timer above has given the queued atlases a moment to land.
--- ---------------------------------------------------------------------
-function init()
-  -- Gameplay sprites
-  player = make_sprite("player", "img/cutter.sprite")
-  if player then
-    player.layer = 25
-    player.hide()
-  end
-
-  sp_fuse = make_sprite("fuse", "img/fuse.sprite")
-  if sp_fuse then
-    sp_fuse.layer = 28
-    sp_fuse.hide()
-  end
-
-  sp_powerup = make_sprite("powerup", "img/powerups.sprite")
-  if sp_powerup then
-    sp_powerup.layer = 15
-    sp_powerup.hide()
-  end
-
-  for i = 1, 8 do
-    local b = make_sprite("boom" .. i, "img/boom.sprite")
-    if b then
-      b.layer = 30
-      boom_pool[#boom_pool + 1] = {sp = b, active = false, life = 0}
-    end
-  end
-
-  -- Title showcase sprites
-  showcase_cutter = make_sprite("sc_cutter", "img/cutter.sprite")
-  showcase_orb = make_sprite("sc_orb", "img/orb.sprite")
-  showcase_fast = make_sprite("sc_fast", "img/fast_orb.sprite")
-  showcase_boss = make_sprite("sc_boss", "img/boss_core.sprite")
-  showcase_spark = make_sprite("sc_spark", "img/spark.sprite")
-  showcase_powerup = make_sprite("sc_powerup", "img/powerups.sprite")
-  show_title_sprites()
-
-  -- Keep the loading card up for a moment while the queue drains.
-  screen.clear('black')
-  boot_timer = 0.8
 end

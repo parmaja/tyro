@@ -1,4 +1,4 @@
-unit TyroEngines;
+﻿unit TyroEngines;
 {$ifdef FPC}
 {$MODE DELPHI} {$H+}
 {$endif}
@@ -788,7 +788,7 @@ function ClampSoundPeriod(APeriod: Integer): Integer;
 implementation
 
 uses
-  TyroRadio, TyroSpectrum, mnHttpClient, mnModules;
+  TyroRadio, TyroSpectrum, mnHttpClient, mnModules, Math;
 
 procedure EngineAssetMissing(const S: string); forward;
 
