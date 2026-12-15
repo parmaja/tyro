@@ -1,4 +1,4 @@
-unit TyroLua;
+﻿unit TyroLua;
 {**
  *  This file is part of the "Tyro"
  *
@@ -1305,7 +1305,7 @@ end;
 
 procedure BeginCallbackWatch(L: Plua_State);
 begin
-  GCallbackOldHook := L.GetHook;
+  GCallbackOldHook := L.GetHook();
   GCallbackOldMask := L.GetHookMask;
   GCallbackOldCount := L.GetHookCount;
   GCallbackTimedOut := False;
@@ -9812,7 +9812,7 @@ begin
     end;
     try
       Size := W * H * 4;
-      Buffer := GetMem(Size);
+      Buffer := GetMemory(Size);
       if Buffer = nil then
       begin
         L.PushNil;
@@ -9841,7 +9841,7 @@ begin
         L.PushStringData(Buffer, Size);
         Result := 3;
       finally
-        FreeMem(Buffer);
+        FreeMemory(Buffer);
       end;
     finally
       if Crop.Data <> Img.Data then

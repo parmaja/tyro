@@ -22,7 +22,9 @@ unit TyroDebugger;
  *  nothing here references the engine, so the unit stays reusable.
  *}
 
-{$mode delphi}{$H+}
+{$ifdef FPC}
+{$mode Delphi}{$H+}
+{$endif}
 
 interface
 
