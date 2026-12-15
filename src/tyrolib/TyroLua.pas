@@ -402,6 +402,8 @@ type
     function Unload_func(L: Plua_State): integer; cdecl;
     //sound.play("file.wav" [, volume])
     function Play_func(L: Plua_State): integer; cdecl;
+    //sound.sfx("name" [, volume]) - play sfx/<name>.wav, default volume 0.8
+    function Sfx_func(L: Plua_State): integer; cdecl;
     //sound.noise("waveformname" [, freq[, ms]])
     function Noise_func(L: Plua_State): integer; cdecl;
     //sound.loopPlay()/loopFile()/loopPitch()/loopVolume()/loopStop()
@@ -2788,6 +2790,7 @@ begin
   //  sound.load("file.wav")              preload a file into the sound cache
   //  sound.unload("file.wav")            drop a preloaded file from the cache
   //  sound.play("file.wav" [, volume])   one-shot SFX from an audio file
+  //  sound.sfx("name" [, volume])        shorthand for sfx/<name>.wav (vol 0.8)
   //The loop list: every started loop is an independent voice that plays over
   //the others instead of replacing them, so any number can run at once - an
   //engine drone under a held horn, a siren over a drone.
@@ -2806,6 +2809,7 @@ begin
   Lua.State.Register('sound', 'unload', Sound, Sound.Unload_func);
   Lua.State.Register('sound', 'beep', Sound, Sound.Beep_func);
   Lua.State.Register('sound', 'play', Sound, Sound.Play_func);
+  Lua.State.Register('sound', 'sfx', Sound, Sound.Sfx_func);
   Lua.State.Register('sound', 'noise', Sound, Sound.Noise_func);
   Lua.State.Register('sound', 'generate', Sound, Sound.Generate_func);
   Lua.State.Register('sound', 'loopPlay', Sound, Sound.LoopPlay_func);
@@ -5560,6 +5564,46 @@ begin
     end;
   except
     Success := False; //a bad file name never breaks the game
+    FreeAndNil(Obj);
+  end;
+  if Success then
+  begin
+    FScript.AddQueueObject(Obj);
+    Obj := nil; //the script queue owns it now
+  end;
+  L.PushBoolean(Success);
+  Result := 1;
+end;
+
+function TLuaSound.Sfx_func(L: Plua_State): integer; cdecl;
+var
+  SfxName: string;
+  Volume: Single;
+  Obj: TQueueObject;
+  Success: Boolean;
+begin
+  // sound.sfx("name" [, volume]) - play a short effect from sfx/<name>.wav.
+  // A bare name gets the sfx/ folder and .wav extension; a name with an
+  // extension is taken as a file path. Missing files answer false quietly,
+  // and sound.muted silences playback in the engine like every other sound.
+  Obj := nil;
+  Success := False;
+  try
+    if (L.StackCount > 0) and (L.GetType(1) = LUA_TSTRING) then
+    begin
+      SfxName := L.ToString(1);
+      if SfxName <> '' then
+      begin
+        if ExtractFileExt(SfxName) = '' then
+          SfxName := 'sfx/' + SfxName + '.wav';
+        Volume := 0.8;
+        if L.StackCount >= 2 then
+          Volume := L.ToNumber(2);
+        Success := Engine.SoundPlayFile(SfxName, Volume, Obj);
+      end;
+    end;
+  except
+    Success := False;
     FreeAndNil(Obj);
   end;
   if Success then

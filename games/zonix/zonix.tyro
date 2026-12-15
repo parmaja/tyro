@@ -29,24 +29,6 @@ local D = require("zonix_data")
 window.show(960, 540)
 local W, H = screen.width, screen.height
 
--- Sound manager with mute toggle and safe fallback to TyroSounds wavetables (no pcall needed)
-local muted = false
-local function play_sfx(name, vol)
-  if muted then return end
-  vol = vol or 0.8
-  -- sound.play returns true on success, false if file missing or failed
-  if not sound.play("sfx/" .. name .. ".wav", vol) then
-    if name == "cut" then sound.play("Laser", 350, 80)
-    elseif name == "claim" then sound.play("Chime", 880, 400)
-    elseif name == "hit" then sound.play("Zap", 440, 150)
-    elseif name == "boom" then sound.play("Explode", 110, 450)
-    elseif name == "freeze" then sound.play("Sweep", 1200, 300)
-    elseif name == "powerup" then sound.play("Coin", 660, 250)
-    elseif name == "alarm" then sound.play("Pew", 800, 120)
-    end
-  end
-end
-
 -- Game State
 local state = "title" -- "title", "ready", "play", "captured", "dying", "level_clear", "over"
 local level = 1
@@ -400,7 +382,7 @@ local function start_game()
   reset_player()
   state = "ready"
   state_timer = 1.8
-  play_sfx("start", 0.9)
+  sound.sfx("start", 0.9)
 end
 
 -- Advance to Next Level
@@ -416,14 +398,14 @@ local function next_level()
   reset_player()
   state = "ready"
   state_timer = 1.8
-  play_sfx("start", 0.9)
+  sound.sfx("start", 0.9)
 end
 
 -- Kill player upon hit
 local function kill_player(cause)
   if P.invuln > 0 then return end
-  play_sfx("hit", 0.9)
-  play_sfx("boom", 0.8)
+  sound.sfx("hit", 0.9)
+  sound.sfx("boom", 0.8)
   spawn_boom(P.x, P.y)
   world.shake(300, 7)
 
@@ -444,7 +426,7 @@ local function kill_player(cause)
   if lives <= 0 then
     state = "over"
     state_timer = 3.0
-    play_sfx("over", 0.9)
+    sound.sfx("over", 0.9)
     if score > highscore then
       highscore = hi_save("zonix.hi", score)
     end
@@ -485,10 +467,10 @@ end
 
 -- Apply collected powerup effect
 local function collect_powerup(kind)
-  play_sfx("powerup", 0.9)
+  sound.sfx("powerup", 0.9)
   if kind == 0 then
     P.freeze_time = 5.0
-    play_sfx("freeze", 0.8)
+    sound.sfx("freeze", 0.8)
     add_float_text(P.x, P.y - 12, "FREEZE 5s!", rgba(0, 240, 255))
   elseif kind == 1 then
     P.boost = 1.5
@@ -507,7 +489,7 @@ local function collect_powerup(kind)
     add_float_text(P.x, P.y - 12, "+1 LIFE!", rgba(255, 50, 60))
   elseif kind == 5 then
     world.shake(250, 6)
-    play_sfx("boom", 0.9)
+    sound.sfx("boom", 0.9)
     for _, spk in ipairs(sparks) do
       spawn_boom(spk.x, spk.y)
     end
@@ -543,7 +525,7 @@ local function finish_cut()
     add_float_text(P.x, P.y - 18, "+" .. pts, rgba(0, 240, 255))
   end
   score = score + pts
-  play_sfx("claim", 0.85)
+  sound.sfx("claim", 0.85)
 
   local cfg = D.LEVELS[level] or D.LEVELS[#D.LEVELS]
   if claimed_pct >= cfg.target then
@@ -552,7 +534,7 @@ local function finish_cut()
     local time_bonus = math.floor(time_left) * 100
     local clear_bonus = 2000 + level * 500
     score = score + time_bonus + clear_bonus
-    play_sfx("clear", 0.9)
+    sound.sfx("clear", 0.9)
   end
 end
 
@@ -630,7 +612,7 @@ function update(dt)
     return
   end
   if keyboard.pressed("m") then
-    muted = not muted
+    sound.muted = not sound.muted
   end
 
   -- Update Floating Texts
@@ -829,7 +811,7 @@ function update(dt)
         trail = {{gx = target_gx, gy = target_gy}}
         trail_set[target_gx .. "," .. target_gy] = true
         grid[target_gy][target_gx] = D.STATE_TRAIL
-        play_sfx("cut", 0.6)
+        sound.sfx("cut", 0.6)
       end
     else
       if target_state == D.STATE_LAND then
@@ -845,7 +827,7 @@ function update(dt)
         grid[target_gy][target_gx] = D.STATE_TRAIL
         trail[#trail + 1] = {gx = target_gx, gy = target_gy}
         trail_set[target_gx .. "," .. target_gy] = true
-        play_sfx("cut", 0.3)
+        sound.sfx("cut", 0.3)
       end
     end
   end
@@ -879,7 +861,7 @@ function update(dt)
       Fuse.active = true
       Fuse.index = 1
       Fuse.progress = 0
-      play_sfx("alarm", 0.7)
+      sound.sfx("alarm", 0.7)
     end
     Fuse.progress = Fuse.progress + dt * Fuse.speed
     while Fuse.progress >= 1.0 and Fuse.index < #trail do

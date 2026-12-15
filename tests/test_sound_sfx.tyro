@@ -1,0 +1,32 @@
+--======================================================================
+--  Test: sound.sfx("name" [, volume]) plays sfx/<name>.wav and returns
+--  true when found / false when missing.
+--  Run: bin\tyro.exe tests\test_sound_sfx.tyro --exit:5 --console
+--======================================================================
+
+local failures = 0
+
+local function check(desc, ok)
+  if ok then
+    println("PASS: " .. desc)
+  else
+    failures = failures + 1
+    println("FAIL: " .. desc)
+  end
+end
+
+check("sound.sfx is a function", type(sound.sfx) == "function")
+check("sound.sfx missing bare name returns false", sound.sfx("missing_sound_xyz") == false)
+check("sound.sfx existing file path returns true",
+      sound.sfx("games/zonix/sfx/cut.wav", 0.5) == true)
+check("sound.sfx(nil) safely returns false", sound.sfx(nil) == false)
+check("sound.sfx() safely returns false", sound.sfx() == false)
+check("sound.sfx(number) safely returns false", sound.sfx(123) == false)
+
+sound.muted = true
+check("sound.sfx while muted does not error", sound.sfx("games/zonix/sfx/cut.wav") == true)
+sound.muted = false
+
+println("--- sound.sfx Return Value Test Finished ---")
+assert(failures == 0, "All sound.sfx checks must pass")
+exit()

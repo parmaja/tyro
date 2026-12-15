@@ -261,7 +261,11 @@ read-only diagnostics for the first voice.
 For a one-shot sound effect from an audio file, `sound.play("file.wav" [, volume])`
 plays the file (raylib `LoadSound`, `.wav`) once. The file is resolved like every
 other script asset (next to the script, the workspace, the app folder); a missing
-file is ignored, not an error. Use `sound.load("file.wav")` to decode a file ahead
+file is ignored, not an error. `sound.sfx("name" [, volume])` is the shorthand for
+effects stored in a game's `sfx/` folder: it plays `sfx/<name>.wav` at volume `0.8`
+by default (or treats a name with an extension as a file path) and returns
+`true` when the file was found and queued, `false` otherwise. Both respect
+`sound.muted`. Use `sound.load("file.wav")` to decode a file ahead
 of time and keep it cached (so the first `sound.play` is instant), and
 `sound.unload("file.wav")` to drop it from the cache again. A preloaded file is
 played as a cheap alias of the cached copy; a file that was never loaded is decoded
