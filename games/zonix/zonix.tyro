@@ -98,17 +98,6 @@ local showcase_boss = nil
 local showcase_spark = nil
 local showcase_powerup = nil
 
--- Create Sprite Helper with safe error handling
-local function make_sprite(name, file)
-  local sp = sprites.new(name)
-  if sp then
-    sp.load(file)
-    sp.layer = 10
-    sp.hide()
-  end
-  return sp
-end
-
 local function show_title_sprites()
   if showcase_cutter then
     showcase_cutter.x = W / 2
@@ -261,7 +250,7 @@ local function reset_level_entities()
 
   -- Setup regular bouncing orbs with glow shader
   for i = 1, cfg.orbs do
-    local sp = make_sprite("orb" .. i, "img/orb.sprite")
+    local sp = sprites.new("orb" .. i, "img/orb.sprite")
     if sp then
       sp.layer = 12
       sp.shader = "orb_glow.frag"
@@ -287,7 +276,7 @@ local function reset_level_entities()
 
   -- Setup fast hunter orbs with heightened glow shader
   for i = 1, cfg.fast_orbs do
-    local sp = make_sprite("fast_orb" .. i, "img/fast_orb.sprite")
+    local sp = sprites.new("fast_orb" .. i, "img/fast_orb.sprite")
     if sp then
       sp.layer = 14
       sp.shader = "orb_glow.frag"
@@ -312,7 +301,7 @@ local function reset_level_entities()
 
   -- Setup Boss Core with maximum intensity glow shader
   if cfg.boss > 0 then
-    local sp = make_sprite("boss_core", "img/boss_core.sprite")
+    local sp = sprites.new("boss_core", "img/boss_core.sprite")
     if sp then
       sp.layer = 16
       sp.shader = "orb_glow.frag"
@@ -334,7 +323,7 @@ local function reset_level_entities()
 
   -- Setup Perimeter Sparks
   for i = 1, cfg.sparks do
-    local sp = make_sprite("spark" .. i, "img/spark.sprite")
+    local sp = sprites.new("spark" .. i, "img/spark.sprite")
     if sp then
       sp.layer = 18
       sp.show()
@@ -577,26 +566,26 @@ end
 -- ---------------------------------------------------------------------
 function init()
   -- Gameplay sprites
-  player = make_sprite("player", "img/cutter.sprite")
+  player = sprites.new("player", "img/cutter.sprite")
   if player then
     player.layer = 25
     player.hide()
   end
 
-  sp_fuse = make_sprite("fuse", "img/fuse.sprite")
+  sp_fuse = sprites.new("fuse", "img/fuse.sprite")
   if sp_fuse then
     sp_fuse.layer = 28
     sp_fuse.hide()
   end
 
-  sp_powerup = make_sprite("powerup", "img/powerups.sprite")
+  sp_powerup = sprites.new("powerup", "img/powerups.sprite")
   if sp_powerup then
     sp_powerup.layer = 15
     sp_powerup.hide()
   end
 
   for i = 1, 8 do
-    local b = make_sprite("boom" .. i, "img/boom.sprite")
+    local b = sprites.new("boom" .. i, "img/boom.sprite")
     if b then
       b.layer = 30
       boom_pool[#boom_pool + 1] = {sp = b, active = false, life = 0}
@@ -604,12 +593,12 @@ function init()
   end
 
   -- Title showcase sprites
-  showcase_cutter = make_sprite("sc_cutter", "img/cutter.sprite")
-  showcase_orb = make_sprite("sc_orb", "img/orb.sprite")
-  showcase_fast = make_sprite("sc_fast", "img/fast_orb.sprite")
-  showcase_boss = make_sprite("sc_boss", "img/boss_core.sprite")
-  showcase_spark = make_sprite("sc_spark", "img/spark.sprite")
-  showcase_powerup = make_sprite("sc_powerup", "img/powerups.sprite")
+  showcase_cutter = sprites.new("sc_cutter", "img/cutter.sprite")
+  showcase_orb = sprites.new("sc_orb", "img/orb.sprite")
+  showcase_fast = sprites.new("sc_fast", "img/fast_orb.sprite")
+  showcase_boss = sprites.new("sc_boss", "img/boss_core.sprite")
+  showcase_spark = sprites.new("sc_spark", "img/spark.sprite")
+  showcase_powerup = sprites.new("sc_powerup", "img/powerups.sprite")
   show_title_sprites()
 
   -- Keep the loading card up for a moment while the queue drains.
