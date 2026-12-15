@@ -101,10 +101,9 @@ end
 
 local muted = false
 
--- best score: grab the engine helpers while the global `score` table is still
--- visible; the run's own numeric `score` counter declared below shadows it.
-local hi_load, hi_save = score.hi_load, score.hi_save
-local highscore = hi_load("highscore.txt", 0)
+-- best score: the engine's `score` table keeps the file and the run's
+-- current total in `score.value`.
+local highscore = score.load("highscore.txt", 0)
 
 -- ---- level palettes (cycle through the levels) ------------------------
 local PALS = {
@@ -328,7 +327,7 @@ local stime = 0
 local paused = false
 local time0 = 0
 
-local level, score, lives = 1, 0, 3
+local level, lives = 1, 3
 local o2, carried, banked = 100, 0, 0
 local diversNeed = 6
 
@@ -428,14 +427,15 @@ local function set_state(s)
     sfx("over", 1.0)
     stop_theme()
     engine(false)
-    if not attract and score > highscore then
-      highscore = hi_save("highscore.txt", score)
+    if not attract and score.value > highscore then
+      highscore = score.save("highscore.txt", score.value)
     end
   end
 end
 
 local function start_game()
-  level, score, lives = 1, 0, 3
+  level, lives = 1, 3
+  score.value = 0
   reset_level()
   set_state("ready")
   sfx("start", 0.9)
@@ -569,7 +569,7 @@ end
 local function kill_enemy(e, points, x, y)
   boom_at(x, y, 1.3)
   shake(180, 9)
-  score = score + points
+  score.value = score.value + points
   floater(x, y - 14, "+" .. points)
   sfx("boom", 0.9)
 end
@@ -638,11 +638,11 @@ local function update_player(dt, dx, dy, fire)
       tDeposit = 0.38
       carried = carried - 1
       banked = banked + 1
-      score = score + SCORE_DEPOSIT
+      score.value = score.value + SCORE_DEPOSIT
       floater(subx, suby - 26, "RESCUED +" .. SCORE_DEPOSIT, colors.skyblue)
       sfx("deliver", 0.9)
       if banked >= diversNeed then
-        score = score + 400 + level * 100
+        score.value = score.value + 400 + level * 100
         set_state("clear")
       end
     end
@@ -878,7 +878,7 @@ local function check_collisions()
       e.live = false
       e.sp.hide()
       carried = carried + 1
-      score = score + SCORE_PICKUP
+      score.value = score.value + SCORE_PICKUP
       floater(e.x, e.y - 12, "DIVER +50", colors.orange)
       sfx("pickup", 0.9)
     end
@@ -886,7 +886,7 @@ local function check_collisions()
   if chest.live and aabb(subx, suby, 26, 10, chest.x, chest.y, 10, 7) then
     chest.live = false
     chest.sp.hide()
-    score = score + SCORE_CHEST
+    score.value = score.value + SCORE_CHEST
     o2 = math.min(100, o2 + 10)
     floater(chest.x, chest.y - 12, "+250")
     sfx("pickup", 1.0)
@@ -1270,7 +1270,7 @@ function draw()
   -- ==== HUD: lives in the calm sky band where no sprite swims ====
   local y0 = 6
   canvas.color = colors.white
-  canvas.text(10, y0, "SCORE " .. string.format("%06d", score))
+  canvas.text(10, y0, "SCORE " .. string.format("%06d", score.value))
   canvas.color = colors.silver
   canvas.text(230, y0, "HI " .. highscore)
   canvas.color = colors.gold
@@ -1341,7 +1341,7 @@ function draw()
     center_text(H / 2 - 60, "MISSION COMPLETE", colors.lime)
     center_text(H / 2 - 38, "Divers delivered: " .. banked .. "/6", colors.white)
     center_text(H / 2 - 16, "Bonus + " .. (400 + level * 100), colors.gold)
-    center_text(H / 2 + 8, "Score " .. string.format("%06d", score), colors.white)
+    center_text(H / 2 + 8, "Score " .. string.format("%06d", score.value), colors.white)
     center_text(H / 2 + 34, "Going deeper...", colors.aqua)
   elseif state == "over" then
     canvas.color = colors.black
@@ -1349,8 +1349,8 @@ function draw()
     canvas.rectangle(0, H / 2 - 80, W, 150, true)
     canvas.alpha = 255
     center_text(H / 2 - 70, "GAME OVER", colors.red)
-    center_text(H / 2 - 48, "Final score " .. string.format("%06d", score), colors.white)
-    if score >= highscore and score > 0 then
+    center_text(H / 2 - 48, "Final score " .. string.format("%06d", score.value), colors.white)
+    if score.value >= highscore and score.value > 0 then
       center_text(H / 2 - 26, "NEW HIGH SCORE!", colors.gold)
     else
       center_text(H / 2 - 26, "High score " .. string.format("%06d", highscore), colors.gold)

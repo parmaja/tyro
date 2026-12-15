@@ -48,10 +48,9 @@ local function play_sfx(name, vol)
   end
 end
 
--- High score persistence - the engine's `score` board keeps the file. The
--- helpers are grabbed before this game's own `score` counter exists.
-local hi_load, hi_save = score.hi_load, score.hi_save
-local highscore = hi_load("bomberman.hi", 5000)
+-- High score persistence - the engine's `score` table keeps the file and the
+-- run's current total in `score.value`.
+local highscore = score.load("bomberman.hi", 5000)
 
 -- ---- Screen transform (world px -> screen px) ------------------------
 local function sx(wx) return OX + wx * SCALE end
@@ -61,7 +60,6 @@ local function sy(wy) return OY + wy * SCALE end
 local state = "title"   -- "title", "play", "dying", "clear", "over"
 local state_timer = 0
 local level = 1
-local score = 0
 local lives = D.START_LIVES
 local board_grid = nil   -- pure board rules (walls, crates, floor)
 local move_grid = nil    -- movement view of the board
@@ -202,7 +200,7 @@ end
 
 local function reset_game()
   level = 1
-  score = 0
+  score.value = 0
   lives = D.START_LIVES
   player.speed_level = 0
   player.blast_level = 0
@@ -274,7 +272,7 @@ local function explode_bomb(b)
     play_sfx("crack")
     local item = hidden[cr.gy + 1][cr.gx + 1]
     if item == "points" then
-      score = score + 400
+      score.value = score.value + 400
       add_text("400", D.cell_cx(cr.gx), D.cell_cy(cr.gy), colors.gold)
     elseif item then
       local slot = acquire(pu_pool)
@@ -314,8 +312,8 @@ local function kill_player()
   state = lives > 0 and "dying" or "over"
   state_timer = lives > 0 and 1.2 or 0
   if state == "over" then
-    if score > highscore then
-      highscore = hi_save("bomberman.hi", score)
+    if score.value > highscore then
+      highscore = score.save("bomberman.hi", score.value)
     end
     if sp_player then sp_player.visible = false sp_player:hide() end
   end
@@ -468,7 +466,7 @@ local function update_play(dt)
 
   -- Level cleared when every crate is smashed (enemies come in the next level-up)
   if crates_left <= 0 and state == "play" then
-    score = score + 1000 + level * 100
+    score.value = score.value + 1000 + level * 100
     add_text("LEVEL CLEAR!", D.COLS * D.TILE / 2, D.ROWS * D.TILE / 2, colors.lime)
     play_sfx("clear")
     state = "clear"
@@ -567,9 +565,9 @@ local function draw_panel()
   world.color = colors.red
   world.text(x0 + 16, 24, "B O M B E R - M A N")
   world.color = colors.white
-  world.text(x0 + 16, 52, "SCORE " .. score)
+  world.text(x0 + 16, 52, "SCORE " .. score.value)
   world.color = colors.yellow
-  world.text(x0 + 16, 72, "HI    " .. math.max(highscore, score))
+  world.text(x0 + 16, 72, "HI    " .. math.max(highscore, score.value))
   world.color = colors.lime
   world.text(x0 + 16, 92, "LEVEL " .. level)
 
@@ -651,8 +649,8 @@ local function draw_over()
   screen.color = colors.red
   screen.text(W / 2 - 90, H / 2 - 60, "GAME OVER")
   screen.color = colors.white
-  screen.text(W / 2 - 90, H / 2 - 20, "FINAL SCORE " .. score)
-  if score >= highscore then
+  screen.text(W / 2 - 90, H / 2 - 20, "FINAL SCORE " .. score.value)
+  if score.value >= highscore then
     screen.color = colors.gold
     screen.text(W / 2 - 90, H / 2 + 4, "NEW HI-SCORE!")
   end

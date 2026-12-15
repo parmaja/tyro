@@ -12,12 +12,20 @@ function update(dt)
   if not out then exit() return end
 
   check("score table", type(score) == "table")
-  check("hi_load", type(score.hi_load) == "function")
-  check("hi_save", type(score.hi_save) == "function")
+  check("load", type(score.load) == "function")
+  check("save", type(score.save) == "function")
   check("top", type(score.top) == "function")
   check("add", type(score.add) == "function")
   check("best", type(score.best) == "function")
   check("no scores table", scores == nil)
+
+  check("value defaults to 0", score.value == 0)
+  score.value = 40
+  score.value = score.value + 2
+  check("value adds points", score.value == 42)
+  check("methods survive value write", score.load("no_such_score_file.hi", 7) == 7)
+  score.value = nil
+  check("value nil resets to 0", score.value == 0)
 
   local board = "score_table_board.txt"
   local blank = openfile(board, "w")
@@ -29,8 +37,8 @@ function update(dt)
   check("sorted board", #top == 3 and top[1].name == "Bob" and top[1].score == 300)
   check("rank", top[1].rank == 1)
   check("best", score.best(board) == 300)
-  check("hi_save", score.hi_save("score_table_best.hi", 321) == 321)
-  check("hi_load", score.hi_load("score_table_best.hi", 0) == 321)
+  check("save", score.save("score_table_best.hi", 321) == 321)
+  check("load", score.load("score_table_best.hi", 0) == 321)
 
   check("clamp", clamp(5, 0, 3) == 3)
   check("lerp", lerp(0, 10, 0.5) == 5)

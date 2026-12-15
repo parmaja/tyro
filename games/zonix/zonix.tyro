@@ -32,12 +32,10 @@ local W, H = screen.width, screen.height
 -- Game State
 local state = "title" -- "title", "ready", "play", "captured", "dying", "level_clear", "over"
 local level = 1
--- Highscore persistence - the engine's `score` board keeps the file. The
--- helpers are grabbed before the run's own `score` counter shadows it.
-local hi_load, hi_save = score.hi_load, score.hi_save
+-- Highscore persistence - the engine's `score` table keeps the file and the
+-- run's current total in `score.value`.
 local lives = 3
-local score = 0
-local highscore = hi_load("zonix.hi", 10000)
+local highscore = score.load("zonix.hi", 10000)
 local claimed_pct = 0.0
 local time_left = 90.0
 local state_timer = 0.0
@@ -374,7 +372,7 @@ local function start_game()
   hide_title_sprites()
   level = 1
   lives = 3
-  score = 0
+  score.value = 0
   grid = D.create_grid()
   claimed_pct = 0.0
   time_left = 90.0
@@ -427,8 +425,8 @@ local function kill_player(cause)
     state = "over"
     state_timer = 3.0
     sound.sfx("over", 0.9)
-    if score > highscore then
-      highscore = hi_save("zonix.hi", score)
+    if score.value > highscore then
+      highscore = score.save("zonix.hi", score.value)
     end
   else
     state = "dying"
@@ -482,7 +480,7 @@ local function collect_powerup(kind)
     end
     add_float_text(P.x, P.y - 12, "SLOW MOTION!", rgba(180, 50, 240))
   elseif kind == 3 then
-    score = score + 2500
+    score.value = score.value + 2500
     add_float_text(P.x, P.y - 12, "+2500 PTS", rgba(40, 255, 120))
   elseif kind == 4 then
     lives = math.min(5, lives + 1)
@@ -524,7 +522,7 @@ local function finish_cut()
   else
     add_float_text(P.x, P.y - 18, "+" .. pts, rgba(0, 240, 255))
   end
-  score = score + pts
+  score.value = score.value + pts
   sound.sfx("claim", 0.85)
 
   local cfg = D.LEVELS[level] or D.LEVELS[#D.LEVELS]
@@ -533,7 +531,7 @@ local function finish_cut()
     state_timer = 2.5
     local time_bonus = math.floor(time_left) * 100
     local clear_bonus = 2000 + level * 500
-    score = score + time_bonus + clear_bonus
+    score.value = score.value + time_bonus + clear_bonus
     sound.sfx("clear", 0.9)
   end
 end
@@ -1117,7 +1115,7 @@ function draw()
   -- 6. TOP ARCADE HUD BAR (screen glass: never shakes, always on top)
   local y0 = 10
   screen.color = colors.white
-  screen.text(D.FIELD_X, y0, "SCORE " .. string.format("%06d", score))
+  screen.text(D.FIELD_X, y0, "SCORE " .. string.format("%06d", score.value))
   screen.color = colors.silver
   screen.text(D.FIELD_X + 220, y0, "HI " .. string.format("%06d", highscore))
   screen.color = colors.gold
@@ -1213,8 +1211,8 @@ function draw()
     screen.rectangle(0, H / 2 - 60, W, 120, true)
     screen.alpha = 255
     center_text(H / 2 - 45, "GAME OVER", colors.red)
-    center_text(H / 2 - 20, "Final Score: " .. string.format("%06d", score), colors.white)
-    if score >= highscore and score > 0 then
+    center_text(H / 2 - 20, "Final Score: " .. string.format("%06d", score.value), colors.white)
+    if score.value >= highscore and score.value > 0 then
       center_text(H / 2 + 5, "NEW HIGH SCORE!", colors.gold)
     end
     center_text(H / 2 + 30, "Press Space to Return", colors.silver)

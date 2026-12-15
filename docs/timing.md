@@ -313,7 +313,7 @@ One name, one value, no file to invent: `save("best", 4200)` keeps it in
 the first run, the value after that. Numbers, text, booleans and whole tables
 all fit; leaving the value out deletes the key, and every call hits the disk
 at once, so a closed window never loses a score. `savejson`/`loadjson` stay
-the do-it-yourself pair for your own file names, and the `score.hi_save`
+the do-it-yourself pair for your own file names, and the `score.save`
 champion files keep working beside them. Notes in
 [`help/save.md`](../help/save.md).
 

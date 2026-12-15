@@ -28,7 +28,7 @@ split big tasks into subtasks).
 - Modern callback loop (`update(dt)`/`draw()`), tweens, events, joints, touch,
   `save`/`load`, `--fuse` packaging. Zero legacy `cycle` in 81 scripts.
 - Kid-level building blocks already present: `sprite.onCollide`,
-  `on("collision")`, `controls.new("edit")`, `console.read()`, `score.hi_*`,
+  `on("collision")`, `controls.new("edit")`, `console.read()`, `score.load`/`score.save`,
   `rng()`, `clamp/lerp/sign/dist/aabb`, one-shot sounds with a global mute,
   `images.new` + `sprite:fromimage` (draw a sprite without an image file).
 

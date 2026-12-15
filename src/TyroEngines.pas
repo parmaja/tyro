@@ -585,12 +585,12 @@ type
     //binding (see TLuaGame in TyroLua).
     //* Reads the integer kept in AFileName (a plain text file resolved against
     //* the engine's data folder, Res.DataPath), or ADefault when the file
-    //* does not exist or does not hold a number. Backs score.hi_load().
+    //* does not exist or does not hold a number. Backs score.load().
     function LoadHighScore(const AFileName: string; ADefault: Int64): Int64;
     //* Stores AScore in AFileName only when it beats the stored value and
     //* returns the best score, creating the file when it is missing. When the
     //* path lands outside the data folder the score is not written and AScore
-    //* is returned as-is. Backs score.hi_save().
+    //* is returned as-is. Backs score.save().
     function SaveHighScore(const AFileName: string; AScore: Int64): Int64;
     //* Read a score board (name<TAB>score lines, one per row) and return it
     //* sorted best first, at most ALimit rows (clamped 1..100). A missing

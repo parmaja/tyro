@@ -276,14 +276,12 @@ end
 -- High-score file
 -- ---------------------------------------------------------------------
 
--- The engine's `score` board keeps the file; the helpers are grabbed here
--- because the game later keeps its own points in a global named `score`.
+-- The engine's `score` table keeps the file.
 local HI_FILE = "torustrooper.hi"
 local HI_DEFAULT = 10000
-local hi_load, hi_save = score.hi_load, score.hi_save
 
 function M.load_high_score()
-  return hi_load(HI_FILE, HI_DEFAULT)
+  return score.load(HI_FILE, HI_DEFAULT)
 end
 
 -- Writes the new best when it beats the board (the default ghost included);
@@ -291,7 +289,7 @@ end
 function M.save_high_score(new_score)
   local cur = M.load_high_score()
   if new_score > cur then
-    return hi_save(HI_FILE, new_score)
+    return score.save(HI_FILE, new_score)
   end
   return cur
 end

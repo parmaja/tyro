@@ -93,7 +93,7 @@ Games feel dead without tweening; today every game in `games/` hand-rolls it.
       key is dropped by leaving its value out (or handing it `nil`)
 - [x] `save("hiscores", {..})` — any JSON-able value (functions and sprites
       answer `nil` + a message, never an error)
-- [x] Keep the per-game `score.hi` convention (`score.hi_save`) working —
+- [x] Keep the per-game `score.hi` convention (`score.save`) working —
       verified side by side in the tests; `savejson` rewriting the page is
       noticed, a hand-broken `save.json` starts an empty page
 - [x] `tests/save_test.tyro` (27 checks) and [`help/save.md`](../help/save.md)

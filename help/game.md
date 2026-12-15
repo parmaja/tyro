@@ -16,10 +16,16 @@ aabb(x1, y1, w1, h1,           -- do two boxes overlap? (x, y is each
 ```
 
 ```lua
+-- score.value is the run's current total; it lives on the table so no local
+-- `score` variable shadows score.load / score.save
+score.value = 0
+score.value = score.value + 100
+
 -- best scores: one small text file per game, kept in the engine's data folder
-local hi = score.hi_load("cave.hi", 0)
-hi = score.hi_save("cave.hi", score)   -- writes only when score beats hi,
-                                       -- and answers the best either way
+local highscore = score.load("cave.hi", 0)
+highscore = score.save("cave.hi", score.value) -- writes only when score.value
+                                                -- beats highscore, and answers
+                                                -- the best either way
 
 -- one table for everything score-related: the sorted top-N board, too
 score.add("hiscores.txt", "Ana", 4200, 5)
@@ -130,8 +136,8 @@ binds them, so games, demos and the editor all see the same behaviour:
 
 - `TLuaScript` owns the math helpers (`clamp`, `lerp`, `sign`, `dist`, `aabb`,
   `rng`) as plain globals — no `game.` prefix.
-- `TLuaScore` owns all five score calls in one `score` table (`hi_load`,
-  `hi_save`, `top`, `add`, `best`); there is no separate `scores` table.
+- `TLuaScore` owns all five score calls in one `score` table (`load`,
+  `save`, `top`, `add`, `best`); there is no separate `scores` table.
 - `TLuaGame` owns the game-state verbs and properties (`game.pause()`,
   `game.paused`, `game.level`, ...); buttons live under `input`.
 

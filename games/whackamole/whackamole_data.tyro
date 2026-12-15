@@ -164,21 +164,19 @@ end
 
 -- ---- High score file ----------------------------------------------------
 
--- The engine's `score` board keeps the file; the helpers are grabbed here
--- so a game shadowing the global `score` can never break this module.
+-- The engine's `score` table keeps the file.
 local HI_FILE = "whackamole.hi"
 local HI_DEFAULT = 0
-local hi_load, hi_save = score.hi_load, score.hi_save
 
 function M.load_high_score()
-  return hi_load(HI_FILE, HI_DEFAULT)
+  return score.load(HI_FILE, HI_DEFAULT)
 end
 
 -- Writes the new best when score beats the stored one; returns the best.
 function M.save_high_score(new_score)
   local cur = M.load_high_score()
   if new_score > cur then
-    return hi_save(HI_FILE, new_score)
+    return score.save(HI_FILE, new_score)
   end
   return cur
 end

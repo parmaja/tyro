@@ -18,16 +18,22 @@ input.fire_down() ...  -- hold versions: *_down for every pair above
 input.up_pressed() / down_pressed() / left_pressed() / right_pressed()
                       -- one edge from keyboard, D-pad or the joystick
 
-local hi = score.hi_load("cave.hi", 0)         -- best score from a small
-hi = score.hi_save("cave.hi", score)           -- text file next to the game
+score.value = 0                                 -- the run's current score
+local highscore = score.load("cave.hi", 0)     -- best score from a small
+highscore = score.save("cave.hi", score.value) -- text file next to the game
 
 local r = rng(42)   -- repeatable random: r() 0..1, r(n) 1..n, r(a,b) a..b
 ```
 
 ## Helpers
 
-The sorted high-score board lives on the same `score` table as `hi_load` and
-`hi_save` — one table for everything score-related:
+`score.value` holds the current run's score as a plain number; set it to `0` for
+a new game and add points with `score.value = score.value + pts`. Keeping the
+counter on the engine table means a game never needs a local `score` variable
+that would shadow `score.load` / `score.save`.
+
+The sorted high-score board lives on the same `score` table as `load` and
+`save` — one table for everything score-related:
 
 ```lua
 score.add("hiscores.txt", "Ana", 4200, 5)

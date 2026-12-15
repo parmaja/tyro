@@ -984,12 +984,20 @@ type
   { TLuaScore }
 
   //Global `score` table: every score helper in one place - the per-game best
-  //(hi_load/hi_save) and the sorted top-N board (top/add/best). All five are
+  //(load/save) and the sorted top-N board (top/add/best). All five are
   //thin binds on Engine.Scores*, LoadHighScore and SaveHighScore.
   TLuaScore = class(TTyroLuaObject)
+  private
+    FValue: Int64;
+  protected
+    //score.value - the run's current score, stored on the table so games do
+    //not need a local `score` counter that shadows this global table.
+    function Setter(L: PLua_State): integer; override;
+    function Getter(L: PLua_State): integer; override;
   public
-    function HiLoad_func(L: Plua_State): integer; cdecl;
-    function HiSave_func(L: Plua_State): integer; cdecl;
+    constructor Create(const AName: string; AScript: TLuaScript); override;
+    function Load_func(L: Plua_State): integer; cdecl;
+    function Save_func(L: Plua_State): integer; cdecl;
     function Top_func(L: Plua_State): integer; cdecl;
     function Add_func(L: Plua_State): integer; cdecl;
     function Best_func(L: Plua_State): integer; cdecl;
@@ -2954,15 +2962,17 @@ begin
   Lua.State.Register('state', 'count', Self, StateCount_func);
   Lua.State.Register('state', 'clear', Self, StateClear_func);
 
-  //score: one table for every score helper. TLuaScore owns all five - the
-  //best in a small text file (hi_load/hi_save) and the sorted top-N board
-  //(top/add/best) in a tab-separated file. No `scores` alias: new project.
+  //score: one table for every score helper plus the current run's counter in
+  //`score.value`. TLuaScore owns all five calls - the best in a small text
+  //file (load/save) and the sorted top-N board (top/add/best) in a
+  //tab-separated file. No `scores` alias: new project.
   Lua.State.RegisterTable('score');
-  Lua.State.Register('score', 'hi_load', Score, Score.HiLoad_func);
-  Lua.State.Register('score', 'hi_save', Score, Score.HiSave_func);
+  Lua.State.Register('score', 'load', Score, Score.Load_func);
+  Lua.State.Register('score', 'save', Score, Score.Save_func);
   Lua.State.Register('score', 'top', Score, Score.Top_func);
   Lua.State.Register('score', 'add', Score, Score.Add_func);
   Lua.State.Register('score', 'best', Score, Score.Best_func);
+  Lua.State.Register('score', Score); //Should be last one for score.value
 
   //debug.log(msg): debug messages to the editor's message list while debugging.
   Lua.State.RegisterTable('debug');
@@ -6713,11 +6723,45 @@ end;
 
 { TLuaScore }
 
-function TLuaScore.HiLoad_func(L: Plua_State): integer; cdecl;
+constructor TLuaScore.Create(const AName: string; AScript: TLuaScript);
+begin
+  inherited Create(AName, AScript);
+  FValue := 0;
+end;
+
+function TLuaScore.Setter(L: PLua_State): integer;
+var
+  field: string;
+begin
+  Result := 0;
+  field := L.ToString(2);
+  if field = 'value' then
+  begin
+    if L.IsNil(-1) then
+      FValue := 0
+    else if L.IsNumber(-1) then
+      FValue := Trunc(L.ToNumber(-1));
+  end;
+end;
+
+function TLuaScore.Getter(L: PLua_State): integer;
+var
+  field: string;
+begin
+  Result := 0;
+  field := L.ToString(2);
+  if field = 'value' then
+  begin
+    L.PushInteger(FValue);
+    Result := 1;
+  end;
+end;
+
+function TLuaScore.Load_func(L: Plua_State): integer; cdecl;
 var
   ADefault: Int64;
 begin
-  //score.hi_load("cave.hi" [, default]) - the best score kept in a small text
+  //score.load("cave.hi" [, default]) - the best score kept in a small text
   //file next to the game; default (0) when the file is missing or unreadable.
   ADefault := 0;
   if L.StackCount >= 2 then
@@ -6726,11 +6770,11 @@ begin
   Result := 1;
 end;
 
-function TLuaScore.HiSave_func(L: Plua_State): integer; cdecl;
+function TLuaScore.Save_func(L: Plua_State): integer; cdecl;
 begin
-  //score.hi_save("cave.hi", score) - writes only when score is a new best and
-  //answers the best either way, so `hi = score.hi_save("cave.hi", score)` is
-  //all a game needs. Fractional scores are truncated, so `hi_save(file, 987.6)`
+  //score.save("cave.hi", score) - writes only when score is a new best and
+  //answers the best either way, so `best = score.save("cave.hi", score)` is
+  //all a game needs. Fractional scores are truncated, so `score.save(file, 987.6)`
   //is not silently dropped to 0.
   L.PushInteger(Engine.SaveHighScore(L.ToString(1), Trunc(L.ToNumber(2))));
   Result := 1;

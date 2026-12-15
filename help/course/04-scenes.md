@@ -36,7 +36,7 @@ scene.add("play", {
 
 scene.add("over", {
   enter = function()
-    score.hi_save("space.hi", score)
+    score.save("space.hi", score)
   end,
   draw = function()
     screen.text_center(200, "Game over - R to play again")

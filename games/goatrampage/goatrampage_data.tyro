@@ -109,11 +109,11 @@ end
 
 -- Best score lives in the game's own folder, one tiny text file.
 function M.high_load()
-  return score.hi_load('goatrampage.hi', 0)
+  return score.load('goatrampage.hi', 0)
 end
 
 function M.high_save(n)
-  return score.hi_save('goatrampage.hi', n)
+  return score.save('goatrampage.hi', n)
 end
 
 -- A jaunty two-channel loop, in the engine's MML dialect.

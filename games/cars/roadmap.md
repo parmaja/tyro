@@ -346,7 +346,7 @@ countdown → race → finish`, plus `paused` overlay from anywhere.
 - **Best time:** `save("best_"..seed, t)` / `load(...)` (`docs/timing.md`
   note: the global `save`/`load` pair writes `save.json` next to the
   script) — a best per seed, shown on menu and finish cards, with a
-  `NEW BEST!` sting line. (Roadfighter's `score.hi_*` is for scores;
+  `NEW BEST!` sting line. (Roadfighter's `score.load`/`score.save` is for scores;
   a time trial wants the save table.)
 - **Pause:** `game.paused` (freezes sim, `draw` still paints the
   overlay) on `P`; `Esc` drops to menu and stops the engine loop sound.

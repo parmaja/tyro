@@ -79,7 +79,7 @@ local W, H = C.SCREEN_X, C.SCREEN_Y
 
 -- ---- The game --------------------------------------------------------
 local HI_FILE = "roadfighter.hi"
-local G = S.new(SEED, score.hi_load(HI_FILE, 0))
+local G = S.new(SEED, score.load(HI_FILE, 0))
 if START_LEVEL then
   G.level = math.max(1, math.min(C.NLEVELS, START_LEVEL))
 end
@@ -1028,13 +1028,13 @@ end
 -- ---- High score ------------------------------------------------------
 -- The original keeps `high_score` in memory and starts every run from 0
 -- (roadfighter.py:57), so a player's best is lost with the window. This
--- keeps it on disk instead - score.hi_save writes only when the number is
+-- keeps it on disk instead - score.save writes only when the number is
 -- a genuine new best and answers the best either way, so it is safe to call
 -- on every gameover and on the way out.
 local hi_saved = 0
 local function save_high_score()
   if G.hi and G.hi > hi_saved then
-    hi_saved = score.hi_save(HI_FILE, G.hi)
+    hi_saved = score.save(HI_FILE, G.hi)
   end
 end
 

@@ -57,7 +57,7 @@ was called. Closing the window, pulling the plug, or a crash in the next
 frame loses nothing. That is simple on purpose: a kid should never have to
 learn the word "flush".
 
-## Neighbours: `savejson` and `score.hi_*`
+## Neighbours: `savejson` and `score.load`/`score.save`
 
 `savejson(value, "name")` / `loadjson("name")` remain the do-it-yourself
 pair: any file name, any shape, any folder in the workspace. They share the
@@ -69,11 +69,11 @@ data folder (the `datapath=` config key, or `%APPDATA%\tyro` /
 of the folder:
 
 ```lua
-hi = score.hi_save("cave.hi", score)   -- only writes when it is a new best
+highscore = score.save("cave.hi", score.value)   -- only writes when it is a new best
 ```
 
-Use `score.hi_*` for a champion file that persists across installs, `save()`
-for everything else.
+Use `score.load` / `score.save` for a champion file that persists across
+installs, `save()` for everything else.
 
 ## A few manners worth knowing
 

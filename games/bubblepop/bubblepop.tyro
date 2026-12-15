@@ -47,12 +47,12 @@ local state = "splash"         -- splash | play | over
 local splashing = true
 local splash_t = 0
 -- NOTE: `points`, not `score` - the engine's global `score` table owns that
--- name (score.hi_load / score.hi_save).
+-- name (score.load / score.save).
 local points, best, misses, combo = 0, 0, 0, 0
 local spawn_wait = 0
 local wave = 0
 
-best = score.hi_load(HI_FILE, 0)
+best = score.load(HI_FILE, 0)
 
 -- The bubble pool: engine-baked blob sprites, tinted per spawn. Every
 -- field with a dot below that the engine does not know (b.alive, b.s0...)
@@ -136,7 +136,7 @@ local function escape(b)
       end
     end
     if points > best then
-      best = score.hi_save(HI_FILE, points)
+      best = score.save(HI_FILE, points)
     end
     over.oy = 60
     tween(over, "oy", 0, 420, "backout")   -- the card slides up

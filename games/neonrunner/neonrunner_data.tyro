@@ -101,15 +101,13 @@ M.MML_THEME_BASS =
   "d d d d d d d d f f f f f f f f " ..
   "g g g g g g g g a a a a a4 r4"
 
--- High Score File Management - the engine's `score` board keeps the file,
--- 25000 is the ghost to beat on a fresh machine. The helpers are grabbed
--- here so a game shadowing the global `score` can never break this module.
+-- High Score File Management - the engine's `score` table keeps the file,
+-- 25000 is the ghost to beat on a fresh machine.
 local HI_FILE = "neonrunner.hi"
 local HI_DEFAULT = 25000
-local hi_load, hi_save = score.hi_load, score.hi_save
 
 function M.load_high_score()
-  return hi_load(HI_FILE, HI_DEFAULT)
+  return score.load(HI_FILE, HI_DEFAULT)
 end
 
 -- Writes the new best when score beats the stored one (the default ghost
@@ -117,7 +115,7 @@ end
 function M.save_high_score(new_score)
   local cur = M.load_high_score()
   if new_score > cur then
-    return hi_save(HI_FILE, new_score)
+    return score.save(HI_FILE, new_score)
   end
   return cur
 end

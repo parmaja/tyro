@@ -245,7 +245,7 @@ it stretches `dt` uniformly and cannot decouple sim from render.
 | Looping an OGG track | `music.play` is one-shot (`Looping := False`) | **Add a `loop` flag (E8)** |
 | Fade overlays | `world.color` + `rectangle` with alpha, or `shader` | Use alpha rects |
 | Screenshot | `screenshot()` | present |
-| High scores | `score.hi_load` / `hi_save` / `top` / `add` | present |
+| High scores | `score.load` / `score.save` / `top` / `add` | present |
 | Config save | `save`/`load` | present |
 
 **Engine work needed: three small bindings** — `clip` (E1), `image` on paint
@@ -631,7 +631,7 @@ could not be verified without them:
 - [x] One seeded `rng(seed)` instance (`G.rand`), chosen by `seed <n>`
 - [x] `level <n>` and `state <name>` command-line words, so a screenshot run
       can reach any state without playing through the cards
-- [x] High score through `score.hi_load`/`score.hi_save` into
+- [x] High score through `score.load`/`score.save` into
       `roadfighter.hi`, like every other Tyro game
 - **Accept:** runs, cycles every state, no errors. Verified by
   `temp/probe_states.tyro` (17 checks: every transition, its tick count, the
@@ -851,7 +851,7 @@ rows above it, so a wide score has the whole band to run into.
 - [x] All SFX via `sound.load`/`sound.play` on the original `sound/*.ogg`/`*.wav`
 - [x] Music via `music.play(file, true)` — the E8 loop flag
 - [x] Fade transitions (`world.color` alpha rects)
-- [x] High scores via `score.hi_load` / `hi_save`
+- [x] High scores via `score.load` / `score.save`
 - **Accept:** the whole game loop plays through 6 levels with sound.
 
 **Audio is in.** The simulation never touches the audio device. It writes
@@ -901,9 +901,9 @@ black overlay rather than touching pixels.
 
 **The high score is a deliberate departure.** The original keeps
 `high_score` in memory and starts every run from 0 (`roadfighter.py:57`), so
-a player's best dies with the window. This persists it: `score.hi_load` at
-startup, `score.hi_save` when the gameover card comes up and on the way out.
-`hi_save` writes only when the number is a genuine new best and answers the
+a player's best dies with the window. This persists it: `score.load` at
+startup, `score.save` when the gameover card comes up and on the way out.
+`score.save` writes only when the number is a genuine new best and answers the
 best either way, so calling it repeatedly is safe. A score of 0 is never
 written - that would only litter the folder on a run that never played.
 `roadfighter.hi` is gitignored: it is per-machine state, not source.
@@ -918,7 +918,7 @@ Phase 7 verification (all in `temp/`):
 | `probe_alllevels.tyro` | all six baked maps load, build a world, and render geometry with the right theme |
 | `probe_loop.tyro` | menu -> interlevel -> playing with a real map, driven by `K.script` |
 | `probe_audiofiles.tyro` | 21 sound/music paths resolve from `games/roadfighter/` |
-| `probe_hiscore.tyro` | the `score.hi_*` round trip, and a lower score not clobbering the champion |
+| `probe_hiscore.tyro` | the `score.load`/`score.save` round trip, and a lower score not clobbering the champion |
 
 `probe_audiofiles` and `probe_hiscore` must be run **from
 `games/roadfighter/`**, not from `temp/`: `openfile()` and the `.hi` file
